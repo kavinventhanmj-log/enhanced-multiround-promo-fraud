@@ -1,5 +1,7 @@
 # AMDL-TPNE Paper Build
 
+**Title:** AMDL-TPNE: AN ADAPTIVE MULTI-MODEL DETECTION LAYER FOR MULTI ROUND ADVERSARIAL PROMO FRAUD DETECTION
+
 Generates the conference paper in the exact two-column IEEE format of the
 reference PDF (`../Intelligent_and_Secure_Task_Scheduling_Survey_2Column_FirstPage.pdf`).
 

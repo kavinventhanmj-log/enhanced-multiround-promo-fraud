@@ -218,7 +218,7 @@ class Paper(BaseDocTemplate):
                                  topMargin=MARGIN_T, bottomMargin=MARGIN_B,
                                  title=C.TITLE,
                                  author="DR. R.G. SURESH KUMAR; KARNEISH S; KAVIN VENTHAN J",
-                                 subject="Multi-round adversarial promo fraud detection",
+                                 subject="AMDL-TPNE: an adaptive multi-model detection layer for multi round adversarial promo fraud detection",
                                  **kw)
         def frame(x, w, h):
             return Frame(x, MARGIN_B, w, h, leftPadding=0, rightPadding=0,

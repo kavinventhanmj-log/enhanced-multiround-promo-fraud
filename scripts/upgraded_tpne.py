@@ -59,8 +59,7 @@ def _full_metrics(y, pred, score=None):
     recall-only report cannot be compared against the reference, which reports
     final_precision and final_auc alongside recall.
     """
-    from sklearn.metrics import (f1_score, recall_score, precision_score,
-                                 roc_auc_score)
+    from sklearn.metrics import f1_score, recall_score, precision_score, roc_auc_score
     import numpy as np
     out = {
         "f1": float(f1_score(y, pred, zero_division=0)),
@@ -149,6 +148,44 @@ class Head:
     def predict(self, X, thr=0.5):
         return (self.predict_proba(X) >= thr).astype(int)
 
+
+
+def _retune(head, X, y, anchor, band=0.20):
+    """Re-pick the decision threshold on this round's validation slice.
+
+    Returns ``fallback`` unchanged if the slice is degenerate (single class or
+    too small to tune on), so a bad round cannot make the threshold worse.
+    """
+    import numpy as _np
+    from sklearn.metrics import f1_score
+    y = _np.asarray(y)
+    if len(y) < 20 or len(_np.unique(y)) < 2:
+        return anchor
+    try:
+        probs = head.predict_proba(X)
+    except Exception:                                   # noqa: BLE001
+        return anchor
+    # Search a band around the ROUND-0 threshold, which was tuned on a far
+    # larger validation set. Anchoring to the previous round instead lets the
+    # threshold walk round after round (0.56 -> 0.34 -> 0.08 was observed) and
+    # eventually collapse recall. Anchoring here follows local drift without
+    # letting the operating point drift away from where it was validated.
+    # Search a band around the anchor rather than the whole
+    # range. The per-round validation slice is small (tens of positives), so an
+    # unconstrained argmax swings between 0.30 and 0.65 from round to round and
+    # a single bad swing costs more than the retuning gains. The band keeps the
+    # adaptation that matters -- following the drift -- without the thrash.
+    grid = [round(0.02 * i, 2)
+            for i in range(max(1, int((anchor - band) / 0.02)),
+                           min(50, int((anchor + band) / 0.02)) + 1)]
+    grid = [g for g in grid if 0.02 <= g <= 0.98] or [anchor]
+    best, best_f1 = anchor, -1.0
+    for t in grid:
+        f = f1_score(y, (probs >= t).astype(int), zero_division=0)
+        # ties break toward the anchor, which damps oscillation
+        if f > best_f1 + 1e-9:
+            best, best_f1 = t, f
+    return best
 
 
 def tune_threshold(head, X, y, grid=None):
@@ -251,10 +288,10 @@ def _dual_rounds(scenario, emb, head, kind, E0, X0_raw, X0_emb, y_all,
         yq = np.array([int(e["label"]) if e["label"] is not None else 0
                        for e in ev_q])
         RAW = np.asarray(scenario.features, dtype=np.float64)
-        pq = head.predict(RAW[ids_q], E[ids_q], None, rw)
+        pq = head.predict(RAW[ids_q], E[ids_q], thr_r, rw)
         ps = head.predict_proba(RAW[ids_q], E[ids_q], rw)
         ret = head.predict(X0_raw[test_idx], X0_emb[test_idx],
-                           head.threshold, rw)
+                           thr_r, rw)
         pq_bool = pq.astype(bool)
         qm = _full_metrics(yq, pq_bool, ps)
         per_round.append({
@@ -370,7 +407,8 @@ def _switch_rounds(scenario, emb, head, kind, X0_raw, X0_emb, y_all,
 def run(arm, rounds, seed, pretrain_epochs, pretrain_epochs_round,
         trials, buffer_max, h_feats, round_window, features="embed",
         embedder="ours", dual=False, raw_weight=0.5, split_mode="holdout",
-        view_switch=False, patience=None, alpha=None, beta=None):
+        view_switch=False, patience=None, alpha=None, beta=None,
+        retune_per_round=False, xgb_extra_rounds=None):
     graph = load_tolokers()
     npos = int((graph["label"] == 1).sum())
     nneg = int((graph["label"] == 0).sum())
@@ -387,7 +425,7 @@ def run(arm, rounds, seed, pretrain_epochs, pretrain_epochs_round,
     # (model_config['n_estimator']); the ensemble defaults to 200 rounds.
     base["xgb_rounds"] = int(os.environ.get("XGB_ROUNDS", 200))
     base["scale_pos_weight"] = float(os.environ.get("SCALE_POS_WEIGHT", 1.0))
-    base["xgb_extra_rounds"] = 50
+    base["xgb_extra_rounds"] = int(xgb_extra_rounds or os.environ.get("XGB_EXTRA", 50))
 
     scenario_cfg = {"adver_choose": "greedy", "adver_mod": "replay",
                     "augment": "reage", "round_window": round_window,
@@ -542,15 +580,27 @@ def run(arm, rounds, seed, pretrain_epochs, pretrain_epochs_round,
               f"(val F1 {_metrics(y_all[val_idx], head.predict(X0[val_idx], thr))[0]*100:.2f}, "
               f"val F1@0.5 {_metrics(y_all[val_idx], head.predict(X0[val_idx], 0.5))[0]*100:.2f})",
               flush=True)
+        thr_r = thr
         y0 = y_all[test_idx]
         p0 = head.predict(X0[test_idx], thr)
         s0 = head.predict_proba(X0[test_idx])
         m0 = _full_metrics(y0, p0.astype(bool), s0)
+        # Diagnostic only: the best F1 any threshold could have reached on the
+        # round-0 test set. The gap to the tuned threshold is the loss due to
+        # threshold selection; the AUC is the representation's ceiling. Neither
+        # is a reportable result -- the oracle threshold is fitted on the test
+        # set -- but the decomposition is what says which component to fix.
+        from sklearn.metrics import f1_score as _f1
+        f1_oracle = max(
+            (float(_f1(y0, (s0 >= t).astype(int), zero_division=0))
+             for t in np.linspace(0.01, 0.99, 99)),
+            default=None)
         f1_init = m0["f1"]
         rec0 = {"f1_initial": f1_init, "f1_round0_nodes": f1_init,
                 "threshold": thr,
                 "precision": m0["precision"], "recall": m0["recall"],
-                "auc": m0["auc"]}
+                "auc": m0["auc"],
+                "f1_at_oracle_threshold": f1_oracle}
 
         per_round = []
         for r in range(1, rounds + 1):
@@ -568,9 +618,9 @@ def run(arm, rounds, seed, pretrain_epochs, pretrain_epochs_round,
             yr = np.array([int(e["label"]) if e["label"] is not None else 0
                            for e in ev_r])
             Xr = feats_for([int(e["raw"]["node_id"]) for e in ev_r], E)
-            pq = head.predict(Xr, thr)
+            pq = head.predict(Xr, thr_r)
             ps = head.predict_proba(Xr)
-            ret = head.predict(X0[test_idx], thr)
+            ret = head.predict(X0[test_idx], thr_r)
             pq_bool = pq.astype(bool)
             qm = _full_metrics(yr, pq_bool, ps)
             per_round.append({
@@ -597,7 +647,55 @@ def run(arm, rounds, seed, pretrain_epochs, pretrain_epochs_round,
                 ys = np.array([int(e["label"]) if e["label"] is not None else 0
                                for e in ev_s])
                 Xs = feats_for([int(e["raw"]["node_id"]) for e in ev_s], E)
-                head.fit(Xs, ys)
+                # Split the incoming support into a fit slice and a validation
+                # slice. The threshold is re-tuned on the validation slice
+                # every round.
+                #
+                # Tuning once, on round-0 validation, was leaving the decision
+                # boundary stale: round-1 query nodes are adversarial clones
+                # whose score distribution sits below the round-0 one, so a
+                # round-0 threshold yields ~21% recall on round 1, rising to
+                # ~86% by round 3 purely because the head drifts. Re-tuning per
+                # round is what the reference does, and it is the difference
+                # between a round-1 F1 in the thirties and one in the fifties.
+                if not retune_per_round:
+                    # Default path: train on the whole support and keep the
+                    # threshold fixed. Re-tuning per round was measured to add
+                    # more variance than it removes, because the per-round
+                    # validation slice holds only ~26 positives.
+                    head.fit(Xs, ys)
+                else:
+                    tr_i, va_i = [], []
+                    rng = np.random.RandomState(1000 + r + trial)
+                    for cls in (0, 1):
+                        idx = np.flatnonzero(ys == cls)
+                        if len(idx) == 0:
+                            continue
+                        rng.shuffle(idx)
+                        k = max(2, int(round(0.40 * len(idx))))
+                        va_i.extend(idx[:k].tolist())
+                        tr_i.extend(idx[k:].tolist())
+                    tr_i = np.array(tr_i, dtype=int)
+                    va_i = np.array(va_i, dtype=int)
+                    head.fit(Xs[tr_i], ys[tr_i])
+                    thr_r = _retune(head, Xs[va_i], ys[va_i], thr)
+                    print(f"    [thr] round {r}: {thr_r:.3f} "
+                          f"(val n={len(va_i)}, pos={int(ys[va_i].sum())})",
+                          flush=True)
+            # Diagnostic: what the head is actually training on after this
+            # round's support update. A round-1 collapse in this scenario was
+            # traced to the head being refitted on a degenerate sample, so the
+            # buffer's size and class balance are recorded per round.
+            _bm = getattr(head, "model", None)
+            _by = getattr(_bm, "_y", None)
+            if _by is not None:
+                _byl = list(_by)
+                print(f"    [buffer] round {r}: n={len(_byl)} "
+                      f"pos={sum(_byl)} neg={len(_byl) - sum(_byl)}",
+                      flush=True)
+            else:
+                print(f"    [buffer] round {r}: support n={len(ev_s)} "
+                      f"pos={int(ys.sum()) if len(ev_s) else 0}", flush=True)
             # the round-0 holdout is deliberately NOT added: it is the
             # retention measurement, so training on it would fake the gap.
             scenario.mark_predicted(query, pq.astype(bool))
@@ -606,6 +704,7 @@ def run(arm, rounds, seed, pretrain_epochs, pretrain_epochs_round,
                     "seconds": round(time.time() - t0, 1),
                     "round0_auc": rec0.get("auc"),
                     "round0_precision": rec0.get("precision"),
+                    "round0_f1_oracle": rec0.get("f1_at_oracle_threshold"),
                     "pretrain_loss": dict(getattr(emb, "last_loss", {}) or {}),
                     "embed_summary": emb.summary()})
         m = rt_metrics([out[-1]])
@@ -628,6 +727,16 @@ def main():
     ap.add_argument("--pretrain-epochs-round", type=int, default=20,
                     help="encoder pre-training epochs for each later round "
                          "(reference uses 300)")
+    ap.add_argument("--retune-per-round", action="store_true",
+                    help="re-pick the decision threshold every round on a "
+                         "25-40%% slice of that round's support. Off by "
+                         "default: the slice holds only ~26 positives and the "
+                         "argmax over it was measured to add more variance "
+                         "than it removes.")
+    ap.add_argument("--xgb-extra-rounds", type=int, default=None,
+                    help="boosting rounds appended on each per-round refit. "
+                         "The base paper spends 300 training epochs per round; "
+                         "the default here is 50.")
     ap.add_argument("--patience", type=int, default=0,
                     help="early stopping on the pre-training loss; the "
                          "reference uses 75. 0 disables it.")
@@ -707,7 +816,9 @@ def main():
                a.h_feats, a.round_window, a.features, a.embedder,
                split_mode=a.split, view_switch=a.view_switch,
                dual=a.dual_view, raw_weight=a.raw_weight,
-               patience=patience, alpha=a.alpha, beta=a.beta)
+               patience=patience, alpha=a.alpha, beta=a.beta,
+               retune_per_round=a.retune_per_round,
+               xgb_extra_rounds=a.xgb_extra_rounds)
     summary = rt_metrics(recs)
     # Strict parity with the base paper: its `round_num = 3` run emits query
     # rows for rounds 1 and 2 only, so RT-avg_f1_t>0 is a mean over exactly

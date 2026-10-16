@@ -12,7 +12,7 @@ Inline markup understood by both renderers:
     <sc>..</sc>   small caps
 """
 
-TITLE = "AMDL-TPNE: An Adaptive Multi-Model Detection Layer for Multi-Round Adversarial Promo Fraud Detection"
+TITLE = "AMDL-TPNE: AN ADAPTIVE MULTI-MODEL DETECTION LAYER FOR MULTI ROUND ADVERSARIAL PROMO FRAUD DETECTION"
 
 AUTHORS = [
     # (name, affiliation-marker, is-corresponding)
