@@ -192,11 +192,16 @@ export default function ReviewQueuePanel({ status, revision }) {
       <div className="panel-head">
         <div>
           <h2 className="panel-title">Human / LLM review queue</h2>
-          <span className="hint">GET /api/review/queue · POST /api/review · POST /api/review/batch · the only source of new labels for chain &amp; webhook</span>
+          <span className="hint">Human or LLM triage · the only source of new labels for chain &amp; webhook</span>
         </div>
         <span className={`pill tiny ${stats.pending ? 'amber' : 'gray'}`}>
           {stats.pending || 0} pending
         </span>
+      </div>
+
+      <div className="info-note">
+        <b>How this works</b>
+        <span>The pipeline queues uncertain events here. Label a row to train that source&apos;s ensemble — nothing is labeled automatically.</span>
       </div>
 
       <div className="review-budget">
@@ -217,20 +222,33 @@ export default function ReviewQueuePanel({ status, revision }) {
         </div>
       </div>
 
-      <div className="bar" style={{ marginTop: 10 }}>
-        <div className="fill" style={{ width: `${resolvedPct.toFixed(1)}%`, background: 'var(--green)' }} />
+      <div className="review-progress-wrap">
+        <div className="review-progress-head">
+          <span>Queue resolved</span>
+          <span>{stats.resolved || 0} of {total || 0}</span>
+        </div>
+        <div
+          className="review-progress"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(resolvedPct)}
+          aria-label="Review queue progress"
+        >
+          <div className="review-progress-fill" style={{ width: `${resolvedPct.toFixed(1)}%` }} />
+        </div>
       </div>
 
-      <div className="intake-form" style={{ marginTop: 14 }}>
+      <div className="intake-form review-toolbar">
         <label className="field">
           <span>Reviewer</span>
           <input value={reviewer} onChange={(e) => setReviewer(e.target.value)} placeholder="human or llm name" />
         </label>
-        <label className="field" style={{ flex: 2 }}>
+        <label className="field">
           <span>Note (optional, applied to the next label)</span>
           <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="why this label" />
         </label>
-        <button className="ghost tiny" onClick={load}>Refresh</button>
+        <button className="ghost" onClick={load}>Refresh queue</button>
       </div>
 
       {err && <div className="banner error">{err}</div>}
@@ -279,10 +297,9 @@ export default function ReviewQueuePanel({ status, revision }) {
         </div>
       )}
 
-      <p className="muted" style={{ fontSize: 11.5, marginBottom: 0 }}>
-        Press <b>1</b> for fraud / <b>0</b> for genuine on the top candidate. Batch buttons apply the chosen
-        label to the ticked rows only. Labels train that source's ensemble on the next warm-start refit;
-        nothing is labeled automatically.
+      <p className="review-tip">
+        <b>Keyboard tip:</b> press <b>1</b> for fraud or <b>0</b> for genuine on the top candidate.
+        Batch buttons apply the chosen label only to ticked rows.
       </p>
     </section>
   );

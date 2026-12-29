@@ -44,40 +44,155 @@ def load_tolokers():
     return {"features": feats, "edge_index": edge_index, "label": label}
 
 
-def rt_metrics(trials):
-    """The paper's three metrics from our own per-round records.
+def _safe_auc(y_true, scores):
+    """ROC-AUC, or ``None`` when the labels are single-class.
 
-    Mirrors vendor/author-tpne/scripts/extract_metrics.py so the two sides are
-    computed identically. ``trials`` is a list of
-    ``{"round0": {...}, "rounds": [...]}``.
+    Every artefact this harness writes must carry ``precision`` and ``auc``
+    alongside recall.  Reporting recall without them makes a recall number
+    unfalsifiable, because recall is bought by lowering the threshold; the
+    reference implementation reports ``final_precision`` and ``final_auc`` for
+    exactly that reason.
     """
-    f1_0_start, f1_0_end, query_f1, final_recall = [], [], [], []
+    if len(np.unique(y_true)) < 2:
+        return None
+    from sklearn.metrics import roc_auc_score
+    return float(roc_auc_score(y_true, scores))
+
+
+def rt_metrics(trials):
+    """The paper's metrics plus binary/macro/accuracy breakdowns.
+
+    Mirrors ``vendor/author-tpne/scripts/extract_metrics.py``: per-trial
+    on-round F1 is averaged over the query rounds first, then the trial values
+    are summarised with mean and sample standard deviation (ddof=1), exactly as
+    the author-side tables do.
+
+    The legacy keys ``RT-f1_0_start`` etc. remain **binary positive-class**
+    F1 for backward compatibility.  The paper's ``eval_and_print`` uses
+    **macro-F1**, so the macro counterparts are emitted alongside them
+    (``RT-macro_f1_0_start``, ``RT-macro_f1_0_end``,
+    ``RT-macro_avg_f1_t>0``) and must be the ones compared with the author's
+    official macro numbers.  Final-round recall, precision, F1 (binary and
+    macro), accuracy and ROC-AUC, plus the corresponding round-0 and
+    retention values, are recorded directly from per-round confusion records.
+    """
+    r0_bin, r0_macro, r0_rec, r0_prec, r0_acc, r0_auc = [], [], [], [], [], []
+    ret_bin, ret_macro, ret_rec, ret_prec, ret_acc, ret_auc = \
+        [], [], [], [], [], []
+    gap_bin, gap_macro = [], []
+    on_bin, on_macro, on_bin_strict, on_macro_strict = [], [], [], []
+    fin_bin, fin_macro, fin_rec, fin_prec, fin_acc, fin_auc = \
+        [], [], [], [], [], []
     for t in trials:
         r0 = t.get("round0", {})
         if "f1_initial" in r0:
-            f1_0_start.append(r0["f1_initial"])
-        if "f1_round0_nodes" in r0:
-            f1_0_end.append(r0["f1_round0_nodes"])
+            r0_bin.append(r0["f1_initial"])
+        if r0.get("macro_f1_initial") is not None:
+            r0_macro.append(r0["macro_f1_initial"])
+        for key, bucket in (("recall", r0_rec),
+                            ("precision", r0_prec),
+                            ("accuracy", r0_acc),
+                            ("auc", r0_auc)):
+            if r0.get(key) is not None:
+                bucket.append(r0[key])
+
         rounds = t.get("rounds", [])
-        query_f1.extend(r["f1_query"] for r in rounds if "f1_query" in r)
-        if rounds:
-            final_recall.append(rounds[-1]["recall_query"])
-            # the final retention value is the last round's round-0 score
-            f1_0_end.append(rounds[-1]["f1_round0_nodes"])
+        if not rounds:
+            continue
+        # retention series: round 0 first, then each subsequent round
+        ret_rows = []
+        if "f1_round0_nodes" in r0:
+            ret_rows.append(r0)
+        ret_rows.extend(rounds)
+        if ret_rows:
+            last = ret_rows[-1]
+            if last.get("f1_round0_nodes") is not None:
+                ret_bin.append(last["f1_round0_nodes"])
+            if last.get("macro_f1_round0_nodes") is not None:
+                ret_macro.append(last["macro_f1_round0_nodes"])
+            if (r0.get("f1_initial") is not None
+                    and last.get("f1_round0_nodes") is not None):
+                gap_bin.append(last["f1_round0_nodes"] - r0["f1_initial"])
+            if (r0.get("macro_f1_initial") is not None
+                    and last.get("macro_f1_round0_nodes") is not None):
+                gap_macro.append(last["macro_f1_round0_nodes"]
+                                 - r0["macro_f1_initial"])
+            for key, bucket in (("recall_round0_nodes", ret_rec),
+                                ("precision_round0_nodes", ret_prec),
+                                ("accuracy_round0_nodes", ret_acc),
+                                ("auc_round0_nodes", ret_auc)):
+                if last.get(key) is not None:
+                    bucket.append(last[key])
+
+        q_bin = [r["f1_query"] for r in rounds
+                 if r.get("f1_query") is not None]
+        q_macro = [r["macro_f1_query"] for r in rounds
+                   if r.get("macro_f1_query") is not None]
+        if q_bin:
+            on_bin.append(float(np.mean(q_bin)))
+            on_bin_strict.append(float(np.mean(q_bin[:2])))
+        if q_macro:
+            on_macro.append(float(np.mean(q_macro)))
+            on_macro_strict.append(float(np.mean(q_macro[:2])))
+
+        fr = rounds[-1]
+        if fr.get("f1_query") is not None:
+            fin_bin.append(fr["f1_query"])
+        if fr.get("macro_f1_query") is not None:
+            fin_macro.append(fr["macro_f1_query"])
+        for key, bucket in (("recall_query", fin_rec),
+                            ("precision_query", fin_prec),
+                            ("accuracy_query", fin_acc),
+                            ("auc_query", fin_auc)):
+            if fr.get(key) is not None:
+                bucket.append(fr[key])
 
     def mean(xs):
         return float(np.mean(xs)) if xs else None
 
-    start, end = mean(f1_0_start), mean(f1_0_end)
-    return {
-        "RT-f1_0_start": start,
-        "RT-f1_0_end": end,
-        "RT-f1_0_gap": (end - start) if (start is not None
-                                         and end is not None) else None,
-        "RT-avg_f1_t>0": mean(query_f1),
-        "RT-recall_0": (final_recall[-1] if final_recall else None),
+    def std(xs):
+        return float(np.std(xs, ddof=1)) if len(xs) > 1 else 0.0
+
+    def pair(prefix, xs):
+        return {prefix: mean(xs), prefix + "_std": std(xs)}
+
+    r0_bin_m, r0_bin_s = mean(r0_bin), std(r0_bin)
+    r0_mac_m, r0_mac_s = mean(r0_macro), std(r0_macro)
+    ret_bin_m, ret_bin_s = mean(ret_bin), std(ret_bin)
+    ret_mac_m, ret_mac_s = mean(ret_macro), std(ret_macro)
+    out = {
+        "RT-f1_0_start": r0_bin_m,
+        "RT-f1_0_start_std": r0_bin_s,
+        "RT-macro_f1_0_start": r0_mac_m,
+        "RT-macro_f1_0_start_std": r0_mac_s,
+        "RT-f1_0_end": ret_bin_m,
+        "RT-f1_0_end_std": ret_bin_s,
+        "RT-macro_f1_0_end": ret_mac_m,
+        "RT-macro_f1_0_end_std": ret_mac_s,
+        **pair("RT-f1_0_gap", gap_bin),
+        **pair("RT-macro_f1_0_gap", gap_macro),
+        **pair("RT-avg_f1_t>0", on_bin),
+        **pair("RT-macro_avg_f1_t>0", on_macro),
+        **pair("RT-avg_f1_strict_parity", on_bin_strict),
+        **pair("RT-macro_avg_f1_strict_parity", on_macro_strict),
+        **pair("RT-recall_0", fin_rec),
+        **pair("final_binary_f1", fin_bin),
+        **pair("final_macro_f1", fin_macro),
+        **pair("final_precision", fin_prec),
+        **pair("final_accuracy", fin_acc),
+        **pair("final_auc", fin_auc),
+        **pair("round0_recall", r0_rec),
+        **pair("round0_precision", r0_prec),
+        **pair("round0_accuracy", r0_acc),
+        **pair("round0_auc", r0_auc),
+        **pair("retention_recall", ret_rec),
+        **pair("retention_precision", ret_prec),
+        **pair("retention_accuracy", ret_acc),
+        **pair("retention_auc", ret_auc),
         "n_rounds": max([len(t.get("rounds", [])) for t in trials], default=0),
+        "n_trials": len(trials),
     }
+    return out
 
 
 def run_ours(rounds, mode_flag, seed, trials, pretrain_epochs=0):
@@ -87,7 +202,8 @@ def run_ours(rounds, mode_flag, seed, trials, pretrain_epochs=0):
     from backend.features import columns_for, FeatureBuilder
     from backend.detector import ThreeModelEnsemble
     from backend.config import DEFAULT_CONFIG
-    from sklearn.metrics import f1_score, recall_score, precision_score
+    from sklearn.metrics import (f1_score, recall_score, precision_score,
+                                 roc_auc_score)
 
     graph = load_tolokers()
     cfg = dict(DEFAULT_CONFIG)
@@ -102,7 +218,7 @@ def run_ours(rounds, mode_flag, seed, trials, pretrain_epochs=0):
         "retrain_interval_events": 200,
     })
     scenario_cfg = {
-        "seed": seed, "adver_choose": "greedy", "adver_mod": "relative",
+        "seed": seed, "adver_choose": "greedy", "adver_mod": "replay",
         "augment": "reage", "round_window": 7,
         "round_new_pos": cfg["round_new_pos"],
         "round_new_neg": cfg["round_new_neg"],
@@ -153,10 +269,13 @@ def run_ours(rounds, mode_flag, seed, trials, pretrain_epochs=0):
             "f1_initial": float(f1_score(yte, pred_bin, zero_division=0)),
             "f1_round0_nodes": float(f1_score(y[split:], pred_bin,
                                              zero_division=0)),
+            "precision": float(precision_score(yte, pred_bin, zero_division=0)),
+            "recall": float(recall_score(yte, pred_bin, zero_division=0)),
+            "auc": _safe_auc(yte, np.asarray(pred)),
         }
 
         for r in range(1, rounds + 1):
-            query = scenario.next_round()
+            query, support = scenario.next_round()
             if len(query) == 0:
                 break
             ev_list = list(scenario.stream_events(start_round=r))
@@ -189,6 +308,9 @@ def run_ours(rounds, mode_flag, seed, trials, pretrain_epochs=0):
                 "round": r,
                 "f1_query": float(f1_score(yq, pq, zero_division=0)),
                 "recall_query": float(recall_score(yq, pq, zero_division=0)),
+                "precision_query": float(precision_score(yq, pq,
+                                                        zero_division=0)),
+                "auc_query": _safe_auc(yq, np.asarray(ens.predict_proba_batch(Xq))),
                 "f1_round0_nodes": float(
                     f1_score(y[split:], ret_pred, zero_division=0)),
                 "embed_loss": {k: float(v) for k, v in loss.items()},

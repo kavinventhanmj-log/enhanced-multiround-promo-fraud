@@ -1,7 +1,7 @@
 const MODEL_COLORS = {
-  XGBoost: '#b87333',
-  HistGradientBoosting: '#4a90d9',
-  ExtraTrees: '#6bbf59',
+  XGBoost: '#e0a15f',
+  HistGradientBoosting: '#55b5a9',
+  ExtraTrees: '#82b56b',
 };
 
 export default function StatsPanel({ status, schema }) {

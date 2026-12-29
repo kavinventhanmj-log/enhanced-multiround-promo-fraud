@@ -2,7 +2,7 @@
 
 Run from the repo root:
 
-    .venv\\Scripts\\python.exe run.py            # start on http://127.0.0.1:5051
+    .venv/bin/python run.py                      # start on http://127.0.0.1:5051
 
 Optional `config.local.json` in the repo root overrides backend/config.py
 defaults (see README.md).
@@ -23,7 +23,7 @@ def _check_packages():
             missing.append(name)
     if missing:
         print("Missing required packages: " + ", ".join(missing))
-        print("Install with:  .venv\\Scripts\\pip install -r requirements.txt")
+        print("Install with:  python -m pip install -r requirements.txt")
         sys.exit(2)
 
 

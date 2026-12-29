@@ -3,9 +3,9 @@ import { useMemo } from 'react';
 const R = 64;
 const TH = 15;
 const ORDER = [
-  { key: 'allow', color: '#2ea043', label: 'Allow' },
-  { key: 'review', color: '#d29922', label: 'Review' },
-  { key: 'block', color: '#ff5c57', label: 'Block' },
+  { key: 'allow', color: '#56b97c', label: 'Allow' },
+  { key: 'review', color: '#e4a853', label: 'Review' },
+  { key: 'block', color: '#e36b68', label: 'Block' },
 ];
 
 export default function DecisionDonut({ allow = 0, review = 0, block = 0 }) {
@@ -22,7 +22,7 @@ export default function DecisionDonut({ allow = 0, review = 0, block = 0 }) {
 
   return (
     <svg width="210" height="210" viewBox="0 0 210 210" style={{ display: 'block', margin: '0 auto' }}>
-      <circle cx="105" cy="105" r={R} fill="none" stroke="rgba(122,146,214,0.12)" strokeWidth={TH} />
+      <circle className="donut-track" cx="105" cy="105" r={R} fill="none" strokeWidth={TH} />
       <g transform={`rotate(-90 105 105)`}>
         {segs.map((s) =>
           s.pct > 0 ? (
@@ -35,11 +35,10 @@ export default function DecisionDonut({ allow = 0, review = 0, block = 0 }) {
               fill="none"
               stroke={s.color}
               strokeWidth={TH}
-              strokeLinecap="round"
+              strokeLinecap="butt"
               pathLength={100}
               strokeDasharray={`${s.pct} ${100 - s.pct}`}
               strokeDashoffset={-s.offset}
-              style={{ filter: `drop-shadow(0 0 6px ${s.color}66)` }}
             />
           ) : null
         )}

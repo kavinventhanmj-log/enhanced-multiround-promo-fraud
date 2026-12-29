@@ -59,12 +59,27 @@ DEFAULT_ROUND_WINDOW = 7
 
 
 def _sparse_to_edge_index(graph):
-    """scipy/dgl-free graph dict -> (2, m) edge index, undirected."""
-    import scipy.sparse as sp
+    """scipy/dgl-free graph dict -> (2, m) unique undirected edge index.
+
+    ``tolokers_bid`` (like most DGL graphs) already stores both orientations
+    and its self-loops.  The old implementation blindly concatenated both
+    orientations a second time, so every GraphConv / distance pass saw each
+    edge twice and cost twice as much as the author's graph.  Deduplicating
+    keeps the symmetric closure for one-direction inputs without inflating a
+    graph that is already symmetric.
+    """
     src, dst = graph["edge_index"]
+    src = np.asarray(src, dtype=np.int64)
+    dst = np.asarray(dst, dtype=np.int64)
     row = np.concatenate([src, dst])
     col = np.concatenate([dst, src])
-    return np.vstack([row, col])
+    if len(row) == 0:
+        return np.empty((2, 0), dtype=np.int64)
+    n = int(max(row.max(), col.max())) + 1
+    key = row * n + col
+    _, keep = np.unique(key, return_index=True)
+    keep.sort()
+    return np.vstack([row[keep], col[keep]])
 
 
 class AdversarialScenario:
@@ -96,8 +111,22 @@ class AdversarialScenario:
             raise ValueError(f"unknown adver_choose: {self.adver_choose!r}")
         if self.augment not in ("none", "random", "reage"):
             raise ValueError(f"unknown augment: {self.augment!r}")
-        self.augment_round_split = int(cfg.get("augment_round_split", 3))
         self.round_window = int(cfg.get("round_window", DEFAULT_ROUND_WINDOW))
+        # REAGE age resampling MUST span the whole temporal window.
+        #
+        # The author forces ``augment_round_split = round_window + 1``
+        # (vendor/author-tpne/scripts/main.py:113-114), so ``ReAge`` draws
+        # ``creation_round`` from ``[t - split + 1, t]`` and therefore
+        # ``age = t - creation_round`` lands in ``[0, W]`` - exactly the range
+        # the TPNE sliding window covers.  That is the *only* reason the
+        # temporal half of the embedding carries signal: if every training node
+        # kept ``age = 100`` then all W masked window views are byte-identical
+        # and ``h_temp`` degenerates to a constant.
+        #
+        # The previous default of 3 (with W=7) left 4 of 7 windows collapsed
+        # onto the same view.  Derive it from the window instead.
+        self.augment_round_split = int(
+            cfg.get("augment_round_split", self.round_window + 1))
         self.feat_coef = float(cfg.get("adver_feat_coef", 1.0))
         self.conn_coef = float(cfg.get("adver_conn_coef", 0.1))
 
@@ -199,11 +228,16 @@ class AdversarialScenario:
         if len(new_ids) == 0:
             return
         src, dst = self.edges[0], self.edges[1]
-        remap = dict(zip(np.asarray(seed_ids).tolist(),
-                         np.asarray(new_ids).tolist()))
+        # Vectorised lookup: an array map is O(N) in numpy instead of a
+        # million-entry Python dict comprehension per clone batch, which
+        # dominated the multi-round CPU cost on a 1M-edge graph.
+        n_nodes = len(self.features)
+        lut = np.arange(n_nodes, dtype=np.int64)
+        lut[np.asarray(seed_ids, dtype=np.int64)] = np.asarray(new_ids,
+                                                              dtype=np.int64)
         # rows whose src is a seed -> src becomes the clone; same for dst
-        s_src = np.array([remap.get(int(v), int(v)) for v in src], dtype=np.int64)
-        s_dst = np.array([remap.get(int(v), int(v)) for v in dst], dtype=np.int64)
+        s_src = lut[src]
+        s_dst = lut[dst]
         keep = (s_src != src) | (s_dst != dst)
         if np.any(keep):
             self.edges = np.concatenate([self.edges,
@@ -259,19 +293,37 @@ class AdversarialScenario:
                 [self.edges, extra, extra[::-1]], axis=1)
 
     # ---------------------------------------------------------------- rounds
+    def apply_reage(self, round_num=None, train_mask=None):
+        """ReAge the original training nodes into the temporal window.
+
+        Mirrors ``vendor/author-tpne/src/meta_strategies/augment.py::ReAge``:
+
+        * only nodes with ``creation_round <= 0`` that are in the training
+          split are resampled, generated nodes are left alone;
+        * ``creation_round`` is drawn from
+          ``[round_num - augment_round_split + 1, round_num]``.  It is allowed
+          to be negative: at round 0 with W=7 the range is [-7, 0], which is
+          exactly what makes ``age = round_num - creation_round`` span
+          [0, 7] and the temporal half of the embedding non-degenerate.  The
+          previous ``max(0, ...)`` clamp collapsed every round-0 age to 0 and
+          left the later window views empty.
+        """
+        r = self.round_num if round_num is None else int(round_num)
+        mask = self.train_mask if train_mask is None else np.asarray(train_mask, dtype=bool)
+        orig = np.where((self.creation_round <= 0) & mask[:len(self.creation_round)])[0]
+        if len(orig) == 0:
+            return orig
+        lo = r - self.augment_round_split + 1
+        self.creation_round[orig] = self.rng.integers(
+            lo, r + 1, size=len(orig))
+        return orig
+
     def _augment(self):
         """Port of the author's resampling strategies."""
         if self.augment == "none":
             return
         if self.augment == "reage":
-            # randomise the age of original training nodes so the embedder is
-            # forced to keep a multi-round window rather than memorising one
-            lo = max(0, self.round_num - self.augment_round_split + 1)
-            orig = np.where(self.creation_round <= 0)[0]
-            orig = orig[self.train_mask[orig]]
-            if len(orig):
-                self.creation_round[orig] = self.rng.integers(
-                    lo, self.round_num + 1, size=len(orig))
+            self.apply_reage(self.round_num)
         elif self.augment == "random":
             self._replay_sampling()
         else:

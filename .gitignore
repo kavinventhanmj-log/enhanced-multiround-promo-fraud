@@ -3,8 +3,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Environments
+# Environments (local virtualenvs are never committed)
 .venv/
+.venv-*/
 venv/
 env/
 ENV/
@@ -53,6 +54,11 @@ data/*.bin
 /results/
 /checkpoint/
 /checkpoints/
+/reports/*
+!/reports/author_random_prop_5t.json
+!/reports/author_random_prop_binary_5t.json
+!/reports/results.json
+vendor/author-tpne/checkpoint/*.pt
 
 # TypeScript build cache
 *.tsbuildinfo
@@ -60,7 +66,3 @@ data/*.bin
 # OS files
 .DS_Store
 Thumbs.db
-
-# TPNE environment (rebuilt from requirements-tpne.lock; never commit)
-.venv-tpne/
-.venv-tpne/**

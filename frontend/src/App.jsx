@@ -5,6 +5,7 @@ import StatusBar from './components/StatusBar.jsx';
 import SessionControls from './components/SessionControls.jsx';
 import SourceCards from './components/SourceCards.jsx';
 import ModelPanel from './components/ModelPanel.jsx';
+import BenchmarkComparison from './components/BenchmarkComparison.jsx';
 import ReviewQueuePanel from './components/ReviewQueuePanel.jsx';
 import DecisionMix from './components/DecisionMix.jsx';
 import LiveFeed from './components/LiveFeed.jsx';
@@ -20,14 +21,87 @@ const LOG_TYPES = new Set([
 
 const SRC_KEYS = { ieee: 'replay', chain: 'chain', webhook: 'webhook' };
 
-function HeroTile({ label, value, sub, cls, width }) {
+const NAV_SECTIONS = [
+  { id: 'section-setup', step: '01', label: 'Setup', title: 'Session setup' },
+  { id: 'section-overview', step: '02', label: 'Overview', title: 'Live overview' },
+  { id: 'section-streams', step: '03', label: 'Streams', title: 'Event streams' },
+  { id: 'section-models', step: '04', label: 'Models', title: 'Model ensemble' },
+  { id: 'section-review', step: '05', label: 'Review', title: 'Review & labeling' },
+  { id: 'section-network', step: '06', label: 'Network', title: 'Network view' },
+  { id: 'section-tools', step: '07', label: 'Tools', title: 'Tools & configuration' },
+];
+
+function HeroTile({ label, value, sub, tone }) {
   const v = useCountUp(value || 0, { duration: 600 });
   return (
-    <div className={`hero-tile ${cls || ''}`} style={{ '--w': width || '40%' }}>
+    <div className={`hero-tile${tone ? ` ${tone}` : ''}`}>
       <div className="hero-label">{label}</div>
       <div className="hero-val">{v.toLocaleString()}</div>
       <div className="hero-sub">{sub}</div>
     </div>
+  );
+}
+
+function SectionHead({ step, title, description, aside, titleId }) {
+  return (
+    <div className="section-head">
+      <div className="section-head-main">
+        <span className="section-step">{step}</span>
+        <div className="section-head-text">
+          <h2 className="section-title" id={titleId}>{title}</h2>
+          {description && <p className="section-desc">{description}</p>}
+        </div>
+      </div>
+      {aside && <div className="section-aside">{aside}</div>}
+    </div>
+  );
+}
+
+function SectionNav({ active, onJump, running, onStart, onStop, pending }) {
+  const scrollRef = useRef(null);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const el = container.querySelector('.nav-item.active');
+    if (!el) return;
+    const left = el.offsetLeft;
+    const right = left + el.offsetWidth;
+    if (left < container.scrollLeft) {
+      container.scrollTo({ left: Math.max(0, left - 8), behavior: 'smooth' });
+    } else if (right > container.scrollLeft + container.clientWidth) {
+      container.scrollTo({ left: right - container.clientWidth + 8, behavior: 'smooth' });
+    }
+  }, [active]);
+
+  return (
+    <nav className="topbar-nav" aria-label="Page sections">
+      <div className="nav-scroll" ref={scrollRef}>
+        {NAV_SECTIONS.map((s) => (
+          <a
+            key={s.id}
+            href={`#${s.id}`}
+            title={s.title}
+            className={`nav-item${active === s.id ? ' active' : ''}`}
+            aria-current={active === s.id ? 'location' : undefined}
+            onClick={(e) => onJump(e, s.id)}
+          >
+            <span className="nav-step">{s.step}</span>
+            <span>{s.label}</span>
+            {s.id === 'section-review' && pending > 0 && (
+              <span className="nav-badge" title={`${pending} events waiting for review`}>{pending}</span>
+            )}
+          </a>
+        ))}
+      </div>
+      <button
+        type="button"
+        className={`nav-action ${running ? 'danger' : 'primary'}`}
+        onClick={running ? onStop : onStart}
+      >
+        {running ? 'Stop' : 'Start'}
+      </button>
+    </nav>
   );
 }
 
@@ -38,11 +112,10 @@ export default function App() {
   const [log, setLog] = useState([]);
   const [graph, setGraph] = useState(null);
   const [feedKey, setFeedKey] = useState(0);
-  const [sseState, setSseState] = useState('disconnected');
   const [error, setError] = useState('');
-  const [logBusy, setLogBusy] = useState(false);
   const [trend, setTrend] = useState([]);
   const [history, setHistory] = useState({ replay: [], chain: [], webhook: [] });
+  const [activeSection, setActiveSection] = useState(NAV_SECTIONS[0].id);
 
   const [controls, setControls] = useState({
     mode: 'concurrent',
@@ -95,17 +168,60 @@ export default function App() {
     getGraph().then(setGraph).catch(() => {});
   }, []);
 
+  // Highlight the section currently in view in the top navbar
+  useEffect(() => {
+    let raf = 0;
+    const compute = () => {
+      raf = 0;
+      const topbar = document.querySelector('.topbar');
+      const marker = (topbar?.offsetHeight || 64) + 54;
+      const atBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 6;
+      if (atBottom) {
+        setActiveSection(NAV_SECTIONS[NAV_SECTIONS.length - 1].id);
+        return;
+      }
+      let current = NAV_SECTIONS[0].id;
+      for (const s of NAV_SECTIONS) {
+        const el = document.getElementById(s.id);
+        if (el && el.getBoundingClientRect().top <= marker) current = s.id;
+      }
+      setActiveSection(current);
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(compute);
+    };
+    compute();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  const jumpToSection = useCallback((e, id) => {
+    e.preventDefault();
+    const el = document.getElementById(id);
+    if (!el) return;
+    setActiveSection(id);
+    const topbar = document.querySelector('.topbar');
+    const offset = (topbar?.offsetHeight || 64) + 24;
+    const top = el.getBoundingClientRect().top + window.scrollY - offset;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    window.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' });
+    window.history?.replaceState?.(null, '', `#${id}`);
+  }, []);
+
   // (Re)connect SSE whenever streaming starts
   useEffect(() => {
     if (!running) {
-      setSseState('disconnected');
       if (esRef.current) { esRef.current.close(); esRef.current = null; }
       return;
     }
     const es = new EventSource('/api/stream');
     esRef.current = es;
-    es.onopen = () => setSseState('open');
-    es.onerror = () => setSseState('disconnected');
     es.addEventListener('status', (e) => {
       try { setStatus(JSON.parse(e.data)); } catch { /* ignore */ }
     });
@@ -215,91 +331,160 @@ export default function App() {
   const blocked = decisions.block || 0;
   const inReview = decisions.review || 0;
   const th = schema?.config?.decision_thresholds || {};
+  const pendingReview = status?.review?.pending || 0;
 
   return (
-    <div>
-      <div className="backdrop" />
-      <div className="orb orb-a" />
-      <div className="orb orb-b" />
-      <div className="orb orb-c" />
-
+    <div className="app-root">
       <div className="app-shell">
-        <StatusBar running={running} mode={status?.mode} sse={sseState} uptime={status?.uptime_seconds} />
-        <div className="gap" />
-
-        <div className="hero-grid">
-          <HeroTile label="Events processed" value={totalEvents} width="62%" sub="across all live sources · this session" />
-          <HeroTile label="Blocked" value={blocked} cls="bad" width="70%" sub="risk ≥ block threshold" />
-          <HeroTile label="In review" value={inReview} cls="warn" width="58%" sub={`≥ ${th.review ?? '—'} · < ${th.block ?? '—'}`} />
-          <HeroTile label="Labeled" value={labeled} cls="ok" width="38%" sub="ground truth available for weights" />
-        </div>
-        <div className="gap" />
-
-        <SessionControls
-          controls={controls}
-          setControls={setControls}
-          running={running}
-          onStart={handleStart}
-          onStop={handleStop}
-          dataReady={schema?.data}
-          schema={schema}
-        />
-        <div className="gap" />
-
-        <div className="row">
-          <div className="col-3">
-            <section className="panel">
-              <div className="panel-head">
-                <h2 className="panel-title">Fraud-probability trend</h2>
-                <span className="hint">rolling scored events · decision bands shaded</span>
-              </div>
-              <TrendChart data={trend} review={th.review} block={th.block} />
-            </section>
-          </div>
-          <div className="col-2">
-            <SourceCards status={status} config={schema?.config} history={history} />
-          </div>
-        </div>
-        <div className="gap" />
+        <StatusBar>
+          <SectionNav
+            active={activeSection}
+            onJump={jumpToSection}
+            running={running}
+            onStart={handleStart}
+            onStop={handleStop}
+            pending={pendingReview}
+          />
+        </StatusBar>
 
         {error && <div className="banner error">⚠ {error}</div>}
 
-        <ModelPanel status={status} config={schema?.config} />
-        <div className="gap" />
+        <section id="section-setup" className="app-section" aria-labelledby="section-setup-title">
+          <SectionHead
+            step="01"
+            title="Session setup"
+            titleId="section-setup-title"
+            description="Choose how events arrive, set risk thresholds and review budget, then start or stop the stream."
+          />
+          <SessionControls
+            controls={controls}
+            setControls={setControls}
+            running={running}
+            onStart={handleStart}
+            onStop={handleStop}
+            dataReady={schema?.data}
+            schema={schema}
+          />
+        </section>
 
-        <ReviewQueuePanel status={status} revision={feedKey} />
-        <div className="gap" />
+        <section id="section-overview" className="app-section" aria-labelledby="section-overview-title">
+          <SectionHead
+            step="02"
+            title="Live overview"
+            titleId="section-overview-title"
+            description="Session totals, the recent fraud-probability trend, and the health of each data source."
+            aside={(
+              <div className="key-legend" aria-label="Decision colour key">
+                <span><i className="key-dot allow" />Allow</span>
+                <span><i className="key-dot review" />Review</span>
+                <span><i className="key-dot block" />Block</span>
+              </div>
+            )}
+          />
+          <div className="hero-grid">
+            <HeroTile label="Events processed" value={totalEvents} sub="across all sources · this session" />
+            <HeroTile label="Blocked" value={blocked} tone="bad" sub="high risk · stopped automatically" />
+            <HeroTile label="In review" value={inReview} tone="warn" sub="uncertain · queued for a label" />
+            <HeroTile label="Labeled" value={labeled} tone="ok" sub="ground truth · trains the models" />
+          </div>
+          <div className="row overview-row">
+            <div className="col-3">
+              <section className="panel">
+                <div className="panel-head">
+                  <div>
+                    <h2 className="panel-title">Fraud-probability trend</h2>
+                    <span className="hint">recent scored events · shaded bands mark decision thresholds</span>
+                  </div>
+                </div>
+                <TrendChart data={trend} review={th.review} block={th.block} />
+              </section>
+            </div>
+            <div className="col-2">
+              <SourceCards status={status} config={schema?.config} history={history} running={running} />
+            </div>
+          </div>
+        </section>
 
-        <NodeGraph graph={graph} running={running} pollMs={2500} />
-        <div className="gap" />
-
-        <div className="grid-cols-2">
-          <div>
-            <div className="log-header">
-              <h2 className="panel-title">Live feed</h2>
-              <div className="log-actions">
+        <section id="section-streams" className="app-section" aria-labelledby="section-streams-title">
+          <SectionHead
+            step="03"
+            title="Event streams"
+            titleId="section-streams-title"
+            description="Scored events on the left, system activity on the right. Filter or search either list to find what you need."
+          />
+          <div className="grid-cols-2 stream-grid">
+            <section className="panel stream-panel">
+              <div className="panel-head">
+                <div>
+                  <h2 className="panel-title">Live feed</h2>
+                  <span className="hint">newest first · “?” truth = unlabeled · {events.length} buffered</span>
+                </div>
                 <button className="ghost tiny" onClick={clearFeed}>Clear feed + log</button>
               </div>
-            </div>
-            <LiveFeed events={events} feedKey={feedKey} running={running} />
-          </div>
-          <div>
-            <div className="log-header">
-              <h2 className="panel-title">Event log</h2>
-              <div className="log-actions">
+              <LiveFeed events={events} feedKey={feedKey} running={running} />
+            </section>
+            <section className="panel stream-panel">
+              <div className="panel-head">
+                <div>
+                  <h2 className="panel-title">Event log</h2>
+                  <span className="hint">starts, refits and errors · {log.length} entries</span>
+                </div>
                 <button className="ghost tiny" onClick={() => setLog([])}>Clear log</button>
               </div>
-            </div>
-            <EventLog log={log} key={feedKey} />
+              <EventLog log={log} key={feedKey} />
+            </section>
           </div>
-        </div>
-        <div className="gap" />
+        </section>
 
-        <div className="grid-cols-3">
-          <EventIntake running={running} onResult={pushIngestLog} />
-          <DecisionMix decisions={status?.decisions} config={schema?.config} />
-          <ConfigInspector schema={schema} />
-        </div>
+        <section id="section-models" className="app-section" aria-labelledby="section-models-title">
+          <SectionHead
+            step="04"
+            title="Model ensemble"
+            titleId="section-models-title"
+            description="Three models are blended for every data source. Weights follow each model's recent F1 score and update as labels arrive."
+          />
+          <ModelPanel status={status} config={schema?.config} />
+          <BenchmarkComparison />
+        </section>
+
+        <section id="section-review" className="app-section" aria-labelledby="section-review-title">
+          <SectionHead
+            step="05"
+            title="Review & labeling"
+            titleId="section-review-title"
+            description="Unlabeled or uncertain events waiting for a human or LLM decision. Every label you submit trains that source's ensemble."
+            aside={(
+              <span className={`pill tiny ${pendingReview ? 'amber' : 'gray'}`}>
+                {pendingReview ? `${pendingReview} waiting` : 'queue clear'}
+              </span>
+            )}
+          />
+          <ReviewQueuePanel status={status} revision={feedKey} />
+        </section>
+
+        <section id="section-network" className="app-section" aria-labelledby="section-network-title">
+          <SectionHead
+            step="06"
+            title="Network view"
+            titleId="section-network-title"
+            description="Accounts and counterparties seen this session. Dot colour shows the latest decision and node size shows activity."
+          />
+          <NodeGraph graph={graph} running={running} pollMs={2500} />
+        </section>
+
+        <section id="section-tools" className="app-section" aria-labelledby="section-tools-title">
+          <SectionHead
+            step="07"
+            title="Tools & configuration"
+            titleId="section-tools-title"
+            description="Send a test event, read the decision split, and inspect the active runtime settings."
+          />
+          <div className="grid-cols-3">
+            <EventIntake running={running} onResult={pushIngestLog} />
+            <DecisionMix decisions={status?.decisions} config={schema?.config} />
+            <ConfigInspector schema={schema} />
+          </div>
+        </section>
       </div>
     </div>
   );

@@ -12,11 +12,11 @@ Accepted layouts (any of these):
 | `train_transaction.csv` + `train_identity.csv` | Official two-file format (merges identity fields) |
 | `final_fraud_dataset.csv` | Pre-merged single-file mirror (433 columns) |
 
-Fetch helpers / instructions:
+Fetch helpers / instructions (run from the repo root):
 
 ```
-.venv\Scripts\python.exe scripts\fetch_ieee.py          # try kagglehub, else prints instructions
-.venv\Scripts\python.exe scripts\fetch_ieee.py --merged # else place final_fraud_dataset.csv here
+python scripts/fetch_ieee.py          # try kagglehub, else prints instructions
+python scripts/fetch_ieee.py --merged # else place final_fraud_dataset.csv here
 ```
 
 Permissions: the official dataset is under **Kaggle competition terms** —

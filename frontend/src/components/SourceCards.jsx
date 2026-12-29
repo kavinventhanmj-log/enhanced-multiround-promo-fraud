@@ -1,39 +1,43 @@
 import Sparkline from '../charts/Sparkline.jsx';
 
-const SRC_ACCENT = { replay: '#e0a15f', chain: '#4a90d9', webhook: '#a58ef0' };
+const SRC_ACCENT = { replay: '#e0a15f', chain: '#55b5a9', webhook: '#c98fba' };
 
 function fmtTS(ts) {
   if (ts == null) return '—';
   return new Date(ts * 1000).toLocaleTimeString();
 }
 
-function SourceCard({ id, icon, name, state, note, history }) {
+function SourceCard({ id, icon, name, state, note, history, running }) {
   const events = state?.events ?? 0;
   const labeled = state?.labeled ?? 0;
   const finished = Boolean(state?.finished);
   const error = Boolean(state?.error);
-  const accent = SRC_ACCENT[id] || '#5b8cff';
+  const accent = SRC_ACCENT[id] || '#e4a853';
+  const stopped = !running;
+  const statusLabel = error ? 'error' : finished ? 'finished' : stopped ? 'idle' : 'active';
+  const statusTone = error ? 'red' : stopped || finished ? 'gray' : 'green';
+  const live = running && events > 0;
 
   return (
     <div className={`source-card${error ? ' error' : ''}${finished ? ' finished' : ''}`}>
-      <div className="src-bar" style={{ background: accent, '--src': accent, boxShadow: `0 0 14px ${accent}` }} />
+      <div className="src-bar" style={{ background: accent, '--src': accent }} />
       <div className="source-head">
         <div className="src-left">
-          <span className="src-ico" style={{ background: accent, color: '#0b1024' }}>{icon}</span>
+          <span className="src-ico" style={{ background: accent, color: '#12151a' }}>{icon}</span>
           <div>
             <span className="src-name">{name}</span>
             <div className="badge-row">
-              <span className={`pill tiny ${error ? 'red' : finished ? 'gray' : 'green'}`}>
-                {error ? 'error' : finished ? 'finished' : 'active'}
-              </span>
+              <span className={`pill tiny ${statusTone}`}>{statusLabel}</span>
               {state?.sample && <span className="pill tiny amber">sample (no real CSV)</span>}
             </div>
           </div>
         </div>
-        {events > 0 ? (
-          <span className="src-state live" style={{ color: accent }}>● live</span>
+        {live ? (
+          <span className="src-state live">● live</span>
+        ) : events > 0 ? (
+          <span className="src-state">last session</span>
         ) : (
-          <span className="src-state">listening…</span>
+          <span className="src-state">{stopped ? '○ idle' : 'listening…'}</span>
         )}
       </div>
       <div className="source-stats">
@@ -50,19 +54,22 @@ function SourceCard({ id, icon, name, state, note, history }) {
   );
 }
 
-export default function SourceCards({ status, config, history }) {
+export default function SourceCards({ status, config, history, running = false }) {
   const st = status?.source_states || {};
   const chain = status?.chain || {};
   const scammers = status?.scam_labels || {};
-  const ieeeF = config?.ieee || {};
   const chainF = config?.chain || {};
   const errCount = Object.values(status?.errors || {}).reduce((a, b) => a + b, 0);
+  const activeStreams = Object.values(st).filter((s) => s && !s.error && !s.finished && (s.events || 0) > 0).length;
 
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2 className="panel-title">Data sources</h2>
-        <span className="hint">stream health per source</span>
+        <div>
+          <h2 className="panel-title">Data sources</h2>
+          <span className="hint">stream health per source</span>
+        </div>
+        <span className="pill tiny gray">{activeStreams > 0 ? `${activeStreams} live` : running ? 'starting…' : 'idle'}</span>
       </div>
       <div className="sources">
         <SourceCard
@@ -70,9 +77,10 @@ export default function SourceCards({ status, config, history }) {
           icon="RS"
           name="IEEE-CIS replay"
           state={st.replay}
+          running={running}
           note={st.replay?.sample
-            ? `deterministic sample fallback · ${config?.stream_slice ?? '—'} slice · real labels`
-            : `${ieeeF.replay_skip_first ?? 0} skipped · ${config?.stream_slice ?? '—'} slice · real labels`}
+            ? `sample fallback · slice ${config?.stream_slice ?? '—'} · real labels`
+            : `IEEE-CIS dataset · slice ${config?.stream_slice ?? '—'} · real labels`}
           history={history?.replay}
         />
         <SourceCard
@@ -80,14 +88,15 @@ export default function SourceCards({ status, config, history }) {
           icon="ETH"
           name="Ethereum live"
           state={st.chain}
-          note={`block ${chain.last_block ?? '—'} · ${chain.active_rpc_url || chainF.rpc_url || 'rpc'} · ${chainF.poll_interval_seconds ?? '—'}s poll`}
+          running={running}
+          note={`latest block ${chain.last_block ?? '—'} · poll every ${chainF.poll_interval_seconds ?? '—'}s`}
           history={history?.chain}
         />
       </div>
       <div className="bridge">
-        <span>Scam-address label bridge:</span>
+        <span>Known scam-address list:</span>
         <b className={scammers.available ? 'ok' : 'warn'}>
-          {scammers.available ? `${scammers.count} addresses loaded` : 'no list — review loop only'}
+          {scammers.available ? `${scammers.count} addresses loaded` : 'none loaded — review queue supplies labels'}
         </b>
         {errCount > 0 && (
           <span className="pill tiny red">errors: {errCount}</span>

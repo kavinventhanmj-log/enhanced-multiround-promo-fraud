@@ -1,16 +1,16 @@
 const MODEL_META = {
   XGBoost: { color: '#e0a15f', desc: 'GBDT · warm-started booster' },
-  HistGradientBoosting: { color: '#4a90d9', desc: 'Histogram GBDT · grows max_iter' },
-  ExtraTrees: { color: '#6bbf59', desc: 'Randomized bagging · refit' },
+  HistGradientBoosting: { color: '#55b5a9', desc: 'Histogram GBDT · grows max_iter' },
+  ExtraTrees: { color: '#82b56b', desc: 'Randomized bagging · refit' },
 };
 
 const SOURCES = ['replay', 'chain', 'webhook'];
 
 const F1_COLOR = (v) => {
-  if (v == null) return '#3c4659';
-  if (v >= 0.5) return '#2ea043';
-  if (v >= 0.3) return '#d29922';
-  return '#ff5c57';
+  if (v == null) return '#3f4954';
+  if (v >= 0.5) return '#56b97c';
+  if (v >= 0.3) return '#e4a853';
+  return '#e36b68';
 };
 
 function WeightBar({ weights }) {
@@ -22,7 +22,7 @@ function WeightBar({ weights }) {
         <div
           key={name}
           className="weight-seg"
-          style={{ width: `${(w * 100).toFixed(1)}%`, background: MODEL_META[name]?.color || '#888' }}
+          style={{ width: `${(w * 100).toFixed(1)}%`, background: MODEL_META[name]?.color || '#8d97a4' }}
           title={`${name}: ${(w * 100).toFixed(1)}%`}
         />
       ))}
@@ -57,26 +57,26 @@ function ModelF1Rows({ ens, fitted }) {
 function HParams({ config }) {
   if (!config) return null;
   const items = [
-    ['min_fit_labels', config.min_fit_labels],
-    ['retrain_interval_events', config.retrain_interval_events],
-    ['xgb_rounds', config.xgb_rounds],
-    ['xgb_extra_rounds', config.xgb_extra_rounds],
-    ['hist_max_iter', config.hist_max_iter],
-    ['et_n_estimators', config.et_n_estimators],
-    ['buffer_max_labels', config.buffer_max_labels],
-  ].filter(([, v]) => v != null);
+    ['min_fit_labels', 'first fit after', config.min_fit_labels, 'labels'],
+    ['retrain_interval_events', 'refit every', config.retrain_interval_events, 'events'],
+    ['xgb_rounds', 'XGBoost initial rounds', config.xgb_rounds, ''],
+    ['xgb_extra_rounds', 'XGBoost extra rounds', config.xgb_extra_rounds, ''],
+    ['hist_max_iter', 'HistGB max iterations', config.hist_max_iter, ''],
+    ['et_n_estimators', 'ExtraTrees trees', config.et_n_estimators, ''],
+    ['buffer_max_labels', 'label buffer max', config.buffer_max_labels, ''],
+  ].filter(([, , v]) => v != null);
   return (
     <div className="hparams">
-      {items.map(([k, v]) => (
-        <span key={k} className="hparam">
-          <b>{k}</b>={v}
+      {items.map(([key, label, v, unit]) => (
+        <span key={key} className="hparam" title={key}>
+          <b>{label}</b> {v}{unit ? ` ${unit}` : ''}
         </span>
       ))}
     </div>
   );
 }
 
-function EnsembleCard({ ens }) {
+function EnsembleCard({ source, ens }) {
   const weights = ens?.weights || {};
   const entries = Object.entries(weights);
   const fitted = Boolean(ens?.fitted);
@@ -86,13 +86,15 @@ function EnsembleCard({ ens }) {
     <div className="ensemble-card">
       <div className="ens-head">
         <div className="ens-labels">
-          <span className={`src-chip chip-src-${ens?.source || ''}`}>{ens?.source || '—'}</span>
+          <span className={`src-chip chip-src-${source}`}>{source}</span>
           <span className={`pill tiny ${fitted ? 'green' : 'amber'}`}>
             {fitted ? 'fitted' : 'cold start'}
           </span>
-          <span className="ens-labels">{nLabeled} labeled · {buffered} buffered</span>
         </div>
-        {entries.length > 0 && <span className="ens-badge">adaptive weights</span>}
+        <div className="ens-meta">
+          {entries.length > 0 && <span className="ens-badge">adaptive weights</span>}
+          <span className="ens-count">{nLabeled} labeled · {buffered} buffered</span>
+        </div>
       </div>
 
       {entries.length > 0 ? (
@@ -100,12 +102,12 @@ function EnsembleCard({ ens }) {
           <WeightBar weights={weights} />
           <div className="ens-weights">
             {entries.map(([name, w]) => {
-              const meta = MODEL_META[name] || { color: '#888', desc: '' };
+              const meta = MODEL_META[name] || { color: '#8d97a4', desc: '' };
               return (
                 <div key={name} className="ens-weight">
                   <span className="name-dot" style={{ background: meta.color }} />
                   <span className="w-name">{name}</span>
-                  <b style={{ color: '#7ee2a8' }}>{(w * 100).toFixed(1)}%</b>
+                  <b>{(w * 100).toFixed(1)}%</b>
                   <small className="muted">{meta.desc}</small>
                 </div>
               );
@@ -113,7 +115,7 @@ function EnsembleCard({ ens }) {
           </div>
         </>
       ) : (
-        <div className="empty-state" style={{ padding: '14px', marginTop: '8px' }}>
+        <div className="empty-state ensemble-empty">
           {fitted
             ? 'Not enough labels for weights yet.'
             : 'No training data yet — models fit once labels arrive via replay or labeled webhook events.'}
@@ -132,7 +134,7 @@ function EnsembleCard({ ens }) {
             const fittedRow = fitted && m;
             return (
               <tr key={name}>
-                <td>
+                <td className="model-cell">
                   <span className="name-dot" style={{ background: meta.color }} />
                   {name}
                 </td>
@@ -159,32 +161,46 @@ export default function ModelPanel({ status, config }) {
       <div className="panel-head">
         <div>
           <h2 className="panel-title">Adaptive model ensemble</h2>
-          <HParams config={config} />
+          <span className="hint">
+            3 models per source · refits every {config?.retrain_interval_events ?? 500} labels
+          </span>
         </div>
-        <span className="hint">
-          3 models · weights ∝ trailing-holdout F1 · warm-start every {config?.retrain_interval_events ?? 500} labels
-        </span>
+        <span className="pill tiny gray">3-model blend</span>
       </div>
 
+      <div className="info-note">
+        <b>How learning works</b>
+        <span>Each source keeps its own three-model ensemble. As labeled events arrive, models refit and weights shift toward whichever model scored best recently.</span>
+      </div>
+
+      <div className="subhead">
+        <h3>The three models</h3>
+        <span className="hint">shared definitions · one copy per source</span>
+      </div>
       <div className="model-hero">
         {Object.entries(MODEL_META).map(([name, meta]) => (
           <div key={name} className="model-hero-item">
             <div className="name"><span className="name-dot" style={{ background: meta.color }} />{name}</div>
-            <div className="subtle" style={{ fontSize: '10.5px', color: 'var(--muted)', marginTop: '3px' }}>{meta.desc}</div>
+            <div className="subtle">{meta.desc}</div>
           </div>
         ))}
       </div>
       <div className="model-hero-note">
         Fallback before first fit: clamped prior between 10–50%. First fit needs <code>{minFit}</code> labeled events.
       </div>
+      <HParams config={config} />
 
+      <div className="subhead">
+        <h3>Learning per source</h3>
+        <span className="hint">each source learns from its own labeled events</span>
+      </div>
       <div className="ensembles">
         {sourceList.map((n) => (
-          <EnsembleCard key={n} ens={ensembles[n]} />
+          <EnsembleCard key={n} source={n} ens={ensembles[n]} />
         ))}
       </div>
       {sourceList.some((n) => !ensembles[n]) && (
-        <div className="empty-state">
+        <div className="empty-state panel-note">
           Sources with no events yet ({sourceList.filter((n) => !ensembles[n]).join(', ')}) show
           their planned ensemble — they fit as soon as labeled events arrive.
         </div>

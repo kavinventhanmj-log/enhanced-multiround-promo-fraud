@@ -30,14 +30,14 @@ export default function TrendChart({ data, review = 0.3, block = 0.7 }) {
   const scalePts = useMemo(() => {
     if (!data.length) return [];
     const n = data.length;
-    const xs = (i) => P.l + (n === 1 ? 0 : (i * IW) / (n - 1));
+    const xs = (i) => P.l + (n === 1 ? IW / 2 : (i * IW) / (n - 1));
     return data.map((d, i) => ({ x: xs(i), y: yOf(Math.max(0, Math.min(1, d.prob))) }));
   }, [data]);
 
   if (!data.length) {
     return (
-      <div className="chart-frame" style={{ height: H + 26 }}>
-        <div className="chart-empty">waiting for scored events to draw the fraud-probability trend…</div>
+      <div className="chart-frame chart-frame-empty">
+        <div className="chart-empty">Waiting for scored events to draw the fraud-probability trend…</div>
       </div>
     );
   }
@@ -50,17 +50,6 @@ export default function TrendChart({ data, review = 0.3, block = 0.7 }) {
   return (
     <div className="chart-frame">
       <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
-        <defs>
-          <linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#35d6ff" stopOpacity="0.34" />
-            <stop offset="100%" stopColor="#35d6ff" stopOpacity="0.02" />
-          </linearGradient>
-          <linearGradient id="trendStroke2" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#35d6ff" />
-            <stop offset="100%" stopColor="#7d5bff" />
-          </linearGradient>
-        </defs>
-
         {[0, 0.25, 0.5, 0.75, 1].map((v) => (
           <line key={v} className="grid-line" x1={P.l} x2={W - P.r} y1={yOf(v)} y2={yOf(v)} />
         ))}
@@ -71,16 +60,16 @@ export default function TrendChart({ data, review = 0.3, block = 0.7 }) {
         ))}
         <text className="axis-txt" x={P.l} y={H - 6}>fraud probability → latest</text>
 
-        <rect x={P.l} y={yOf(block)} width={IW} height={P.t + IH - yOf(block)} fill={C.red} opacity="0.05" />
-        <rect x={P.l} y={yOf(review)} width={IW} height={yOf(block) - yOf(review)} fill={C.amber} opacity="0.05" />
+        <rect x={P.l} y={yOf(block)} width={IW} height={P.t + IH - yOf(block)} fill={C.red} opacity="0.055" />
+        <rect x={P.l} y={yOf(review)} width={IW} height={yOf(block) - yOf(review)} fill={C.amber} opacity="0.055" />
 
         <line className="thr-line" stroke={C.amber} x1={P.l} x2={W - P.r} y1={yOf(review)} y2={yOf(review)} />
         <line className="thr-line" stroke={C.red} x1={P.l} x2={W - P.r} y1={yOf(block)} y2={yOf(block)} />
         <text className="axis-txt" fill={C.amber} x={W - P.r} y={yOf(review) - 5} textAnchor="end">review {review}</text>
         <text className="axis-txt" fill={C.red} x={W - P.r} y={yOf(block) - 5} textAnchor="end">block {block}</text>
 
-        <path d={area} fill="url(#trendFill)" />
-        <path d={line} fill="none" stroke="url(#trendStroke2)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        <path d={area} fill={C.accent} opacity="0.10" />
+        <path d={line} fill="none" stroke={C.accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
 
         {scalePts.map((p, i) => {
           const d = data[i];
@@ -92,23 +81,23 @@ export default function TrendChart({ data, review = 0.3, block = 0.7 }) {
               cy={p.y}
               r={3}
               fill={d.decision === 'allow' ? C.green : d.decision === 'review' ? C.amber : C.red}
-              stroke="rgba(255,255,255,0.35)"
-              strokeWidth="0.7"
+              stroke={C.surface}
+              strokeWidth="1"
             />
           );
         })}
 
         {last && (
-          <g>
-            <circle className="trend-pt hot" cx={lastPt.x} cy={lastPt.y} r={3} fill={last.decision === 'allow' ? C.green : last.decision === 'review' ? C.amber : C.red} />
-          </g>
+          <circle className="trend-latest" cx={lastPt.x} cy={lastPt.y} r={4.5}
+            fill={last.decision === 'allow' ? C.green : last.decision === 'review' ? C.amber : C.red}
+            stroke={C.text} strokeWidth="1.3" />
         )}
       </svg>
       <div className="chart-legend">
-        <span style={{ color: C.green }}>◉ allow</span>
-        <span style={{ color: C.amber }}>◉ review</span>
-        <span style={{ color: C.red }}>◉ block</span>
-        <span style={{ color: C.muted }}>last {data.length} events · source = colour</span>
+        <span style={{ color: C.green }}>● allow</span>
+        <span style={{ color: C.amber }}>● review</span>
+        <span style={{ color: C.red }}>● block</span>
+        <span className="legend-meta">last {data.length} events · ring marks the latest score</span>
       </div>
     </div>
   );

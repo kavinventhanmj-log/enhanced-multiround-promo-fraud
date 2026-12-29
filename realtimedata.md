@@ -1,12 +1,13 @@
 # REAL-TIME DATA INTEGRATION — AUTHORITATIVE REFERENCE
 
-> **Status:** Design **locked and implemented** (single-app rebuild, 2026-09-06).
+> **Status:** Design **locked and implemented** (single-app rebuild, 2026-09-06;
+> refreshed 2026-12-29).
 > **Purpose:** permanent reference for how the project ingests **real (non-synthetic),
 > streamed** data, scores it in real time with the **3-model ensemble** (XGBoost +
 > HistGradientBoosting + ExtraTrees + adaptive weighting), and applies
 > **Allow / Review / Block** decisions. Future work should read this first, then
-> `MODELS_REFERENCE.md` and `README.md`.
-> **Last updated:** 2026-09-06.
+> `README.md` and the configuration in `backend/config.py`.
+> **Last updated:** 2026-12-29.
 
 ---
 
@@ -42,7 +43,8 @@ and stats stream to the React dashboard over SSE.
 | Detector | **Only 3 models** | XGBoost + HistGradientBoosting + ExtraTrees with adaptive (ADS-style) weighting — written from scratch in `backend/detector.py` |
 | Decision tier | **Keep Allow / Review / Block** | Drives the review-budget labeling loop for unlabeled streams |
 | Frontend | **React + Vite** | One dashboard for everything (`frontend/`) |
-| Removed forever | DGL/GNN/TPNE/adversary/GAN/IFG/ADL app/main framework | None of it survives the rebuild; no synthetic data anywhere in live mode |
+| Live-stream mode | Real data only | No synthetic data in the live app (GAN/IFG/ADL framework retired) |
+| Offline research modules | TPNE embedder + adversarial scenario | Restored for paper reproduction (`backend/embedder.py`, `backend/sources/adversarial.py`, `scripts/`), never mixed into live replay |
 
 ---
 
@@ -110,15 +112,21 @@ and stats stream to the React dashboard over SSE.
 | `backend/events.py` | canonical event schema + validation |
 | `backend/features.py` | `PROFILE_COLUMNS`, per-source native columns, `FeatureBuilder` + `ProfileTracker` |
 | `backend/detector.py` | `ThreeModelEnsemble` — XGB/HistGB/ExtraTrees, warm-start, ADS weights, decide() |
+| `backend/embedder.py` | Optional TPNE node embedder (torch stack from `.venv-tpne`) |
+| `backend/review.py` | Bounded human/LLM review queue for unlabeled streams |
 | `backend/labels.py` | `ScamAddressMatcher` (address-list label bridge) |
 | `backend/livesim.py` | `LiveSimulation` — producers/consumer, quadrature refits, review budget, SSE feed, status |
 | `backend/app.py` | Flask API + SSE (`/api/live/*`, `/api/events/ingest`, `/api/stream`, serves built frontend) |
 | `backend/sources/replay.py` | IEEE load/discovery + timed `stream()` |
 | `backend/sources/ethereum.py` | `EthereumSource` rpc-poll / ws transports |
 | `backend/sources/webhook.py` | webhook payload → canonical event |
+| `backend/sources/adversarial.py` | Multi-round adversarial scenario (`G_t`, `G_tQ`, `G_tS`) for offline evaluation |
 | `frontend/` | React + Vite dashboard (Live feed, stats, controls, per-model weights) |
 | `data/` | real datasets (gitignored) — `README.md` documents placement |
 | `scripts/fetch_ieee.py` | IEEE-CIS fetch helper / instructions |
+| `scripts/evaluate.py` | Clean temporal-holdout evaluation of the streaming ensemble |
+| `scripts/benchmark_matrix.py` | Paper reproduction / ablation benchmark (tolokers_bid) |
+| `tests/` | Unit and regression tests |
 | `run.py` | single launcher (port 5051, threaded) |
 
 ---
@@ -152,8 +160,8 @@ Overrides: `config.local.json` at repo root, or the `/api/live/start` request bo
 - Weights = trailing-holdout F1 across the available models, floored at
   `WEIGHT_FLOOR_FRACTION` (0.05) *of the best model's* F1, so the blend is
   scale-invariant; uniform fallback when every F1 is 0. On real data the three
-  models score within ~2% of each other, so the weights come out near-uniform —
-  see `MODELS_REFERENCE.md` §4.2.
+  models score within ~2% of each other, so the weights come out near-uniform;
+  the live values are exposed in `/api/live/status`.
 - Cold start: fallback probability clamped **[0.10, 0.5]**; UI marks the source
   "cold start" until `min_fit_labels` accumulate. Unlabeled cold-start events are
   forced into the review band so the review loop can bootstrap the model.
@@ -191,7 +199,7 @@ Overrides: `config.local.json` at repo root, or the `/api/live/start` request bo
 - **Dashboard metrics are optimistic** → the per-model F1 shown live is computed
   on a slice of the window the models were just fitted on (and the warm-started
   boosters have seen those rows), so it reads ~0.97-1.00. It is a liveness
-  signal, not a result. Quote `scripts/evaluate.py` (clean temporal holdout:
-  ensemble F1 0.156, ROC-AUC 0.731) instead — see `MODELS_REFERENCE.md` §6b.
+  signal, not a result. Quote `scripts/evaluate.py` (clean temporal holdout)
+  instead: reproduce it with `python scripts/evaluate.py --json out.json`.
 - **Retrain cost** is bounded by `buffer_max_labels` (3,000) and balanced
   down-sampling, keeping each warm-start refit sub-second at these data scales.

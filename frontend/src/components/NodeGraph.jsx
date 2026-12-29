@@ -4,11 +4,11 @@ const W = 1200;
 const H = 640;
 
 const DEC_COLOR = {
-  allow: '#2ea043',
-  review: '#d29922',
-  block: '#ff5c57',
+  allow: '#56b97c',
+  review: '#e4a853',
+  block: '#e36b68',
 };
-const UNKNOWN = '#3c4659';
+const UNKNOWN = '#5d6875';
 
 function buildLayout(nodes, edges, positions, iterations) {
   const pos = positions;
@@ -137,7 +137,10 @@ export default function NodeGraph({ graph, running }) {
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2 className="panel-title">Live node graph</h2>
+        <div>
+          <h2 className="panel-title">Live node graph</h2>
+          <span className="hint">account and counterparty relationships observed in this session</span>
+        </div>
         <div className="graph-stats">
           <span className="pill tiny"><b>{graph?.nodes?.length ?? 0}</b> nodes</span>
           <span className="pill tiny"><b>{graph?.edges?.length ?? 0}</b> edges</span>
@@ -151,7 +154,12 @@ export default function NodeGraph({ graph, running }) {
 
       {nodes.length === 0 ? (
         <div className="empty-state">
-          Nothing seen yet — {running ? 'waiting for incoming events…' : 'start a session to begin mapping the network.'}
+          <b>{running ? 'Waiting for network activity' : 'No network activity yet'}</b>
+          <span>
+            {running
+              ? 'Nodes and links appear here as events are scored.'
+              : 'Start a stream in Step 01 · Session setup to map accounts and counterparties.'}
+          </span>
         </div>
       ) : (
         <>
@@ -162,24 +170,17 @@ export default function NodeGraph({ graph, running }) {
             <span className="legend-item"><span className="lwdot" style={{ color: DEC_COLOR.review }} /> review</span>
             <span className="legend-item"><span className="lwdot" style={{ color: DEC_COLOR.allow }} /> allow</span>
             <span className="legend-item"><span className="lwdot" style={{ color: UNKNOWN }} /> unseen</span>
-            <span className="graph-tip" style={{ position: 'static', transform: 'none', display: 'inline-flex' }}>hover/click + zoom hint</span>
+            <span className="legend-note">hover or click a node for details</span>
           </div>
 
           {layout && (
             <div className="graph-wrap">
               <svg className="graph-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet"
-                onMouseLeave={() => { setSelected(null); setTip(null); }}>
+                onMouseLeave={() => setTip(null)}>
                 <defs>
                   <pattern id="gdot" width="26" height="26" patternUnits="userSpaceOnUse">
-                    <circle cx="1.2" cy="1.2" r="1.2" fill="rgba(122,146,214,0.10)" />
+                    <circle cx="1.2" cy="1.2" r="1.2" fill="rgba(255,255,255,0.08)" />
                   </pattern>
-                  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
-                    <feGaussianBlur stdDeviation="3.2" result="b" />
-                    <feMerge>
-                      <feMergeNode in="b" />
-                      <feMergeNode in="SourceGraphic" />
-                    </feMerge>
-                  </filter>
                 </defs>
                 <rect x="0" y="0" width={W} height={H} fill="url(#gdot)" rx="10" />
 
@@ -233,9 +234,8 @@ export default function NodeGraph({ graph, running }) {
                         <circle className={`g-node ${selected === n.id ? 'sel' : ''}`}
                           cx={p.x} cy={p.y} r={r}
                           fill={isAccount ? c : 'transparent'}
-                          stroke={c} strokeWidth={isAccount ? (blocky ? 2.4 : 1.6) : 2}
-                          strokeOpacity={isAccount ? 0.95 : 1}
-                          style={blocky && isAccount ? { filter: 'url(#glow)' } : undefined} />
+                          stroke={c} strokeWidth={isAccount ? (blocky ? 2.6 : 1.6) : 2}
+                          strokeOpacity={isAccount ? 0.95 : 1} />
                       </g>
                     );
                   })}
@@ -243,7 +243,7 @@ export default function NodeGraph({ graph, running }) {
               </svg>
 
               {tip && (
-                <div className="graph-tip" style={{ left: tip.x, top: tip.y }}>
+                <div className="graph-tip" style={{ left: `${(tip.x / W) * 100}%`, top: `${(tip.y / H) * 100}%` }}>
                   <span style={{ color: DEC_COLOR[tip.decision] || UNKNOWN }}>●</span> {tip.label} · {tip.decision}
                 </div>
               )}

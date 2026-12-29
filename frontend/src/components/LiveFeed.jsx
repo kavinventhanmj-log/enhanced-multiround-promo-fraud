@@ -30,20 +30,25 @@ export default function LiveFeed({ events, running, feedKey }) {
   }, [events]);
 
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <h2 className="panel-title">Live feed</h2>
-        <span className="hint">every scored event, newest first · {events.length} buffered</span>
-      </div>
-
+    <div className="feed-body">
       <div className="feed-toolbar">
-        <select className="field-sel" value={filterSrc} onChange={(e) => setFilterSrc(e.target.value)}>
+        <select
+          className="field-sel"
+          aria-label="Filter by source"
+          value={filterSrc}
+          onChange={(e) => setFilterSrc(e.target.value)}
+        >
           <option value="all">All sources ({Object.values(srcCount).reduce((a, b) => a + b, 0)})</option>
           <option value="ieee">IEEE ({srcCount.ieee})</option>
           <option value="chain">Ethereum ({srcCount.chain})</option>
           <option value="webhook">Webhook ({srcCount.webhook})</option>
         </select>
-        <select className="field-sel" value={filterDec} onChange={(e) => setFilterDec(e.target.value)}>
+        <select
+          className="field-sel"
+          aria-label="Filter by decision"
+          value={filterDec}
+          onChange={(e) => setFilterDec(e.target.value)}
+        >
           <option value="all">All decisions</option>
           <option value="allow">Allow</option>
           <option value="review">Review</option>
@@ -51,11 +56,12 @@ export default function LiveFeed({ events, running, feedKey }) {
         </select>
         <input
           className="search"
-          placeholder="Search account…"
+          aria-label="Search by account"
+          placeholder="Search account ID…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className={`feed-ind ${running ? 'live' : ''}`}>{running ? '● live' : 'paused'}</span>
+        <span className={`feed-ind ${running ? 'live' : ''}`}>{running ? '● live' : '○ paused'}</span>
       </div>
 
       <div className="feed-wrap">
@@ -68,12 +74,25 @@ export default function LiveFeed({ events, running, feedKey }) {
               <th>amount</th>
               <th>fraud prob</th>
               <th>decision</th>
-              <th>label</th>
+              <th title="Ground-truth label: 1 = fraud, 0 = genuine, ? = unknown">truth</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 && (
-              <tr key="empty"><td colSpan="7" className="empty">No matching events yet</td></tr>
+              <tr key="empty">
+                <td colSpan="7" className="empty">
+                  <div className="empty-rich">
+                    <b>{events.length ? 'No events match these filters' : 'No scored events yet'}</b>
+                    <span>
+                      {events.length
+                        ? 'Try clearing the source, decision or search filter.'
+                        : running
+                          ? 'The feed fills as soon as the first event is scored.'
+                          : 'Start the stream in Step 01 · Session setup to see live scored events here.'}
+                    </span>
+                  </div>
+                </td>
+              </tr>
             )}
             {filtered.map((e) => (
               <tr key={`${feedKey}-${e.event_id}`} className={`row-${DECISION_CLASS[e.decision] || 'allow'}`}>
@@ -93,6 +112,6 @@ export default function LiveFeed({ events, running, feedKey }) {
           </tbody>
         </table>
       </div>
-    </section>
+    </div>
   );
 }

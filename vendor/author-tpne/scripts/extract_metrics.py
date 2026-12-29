@@ -24,7 +24,16 @@ import pandas as pd
 
 
 def load_result(path):
-    """Load combined_result.csv from a run directory, a config name, or the tree."""
+    """Load combined_result.csv from a run directory, a config name, or the tree.
+
+    ``main.py`` writes one CSV per grid point as it finishes and concatenates
+    them into ``combined_result.csv`` only when the whole run completes. On a
+    box this slow that final file may be hours away, so a directory containing
+    per-model CSVs but no combined file is concatenated on the fly rather than
+    reported as empty -- otherwise a run in progress looks like a run that
+    produced nothing.
+    """
+    import pandas as pd
     if os.path.isfile(path):
         return pd.read_csv(path)
     if os.path.isdir(path):
@@ -34,11 +43,29 @@ def load_result(path):
         hits = glob.glob(os.path.join(path, "**", "combined_result.csv"), recursive=True)
         if hits:
             return pd.read_csv(sorted(hits)[-1])
+        per_model = sorted(glob.glob(os.path.join(path, "**", "*.csv"), recursive=True))
+        per_model = [p for p in per_model if not p.endswith("meta.txt")]
+        if per_model:
+            frames = []
+            for p in per_model:
+                try:
+                    frames.append(pd.read_csv(p))
+                except Exception:                        # noqa: BLE001
+                    continue
+            if frames:
+                return pd.concat(frames, ignore_index=True, sort=False)
     raise SystemExit(f"no results found under {path!r}")
 
 
-def round_metrics(df):
-    """The three paper metrics, averaged over trials, per configuration group."""
+def round_metrics(df, key_width=None):
+    """The three paper metrics, averaged over trials, per configuration group.
+
+    ``key_width`` truncates the config label for display only. Truncation must
+    NOT be applied to the grouping key itself: the joined config string is ~700
+    characters and ``model_name`` sits around position 25, so a 60-character
+    key collapses every model into one group and the table reports a single
+    blended row instead of one row per model.
+    """
     rows = []
     # One row per (trial, round, eval_type). Config identity comes from the
     # author's own config blocks, which main.py stamps onto every row. Metric
@@ -46,11 +73,32 @@ def round_metrics(df):
     drop = {"round", "eval_type", "time", "trial", "timestamp", "Unnamed: 0",
             "tp", "fp", "tn", "fn", "rec", "prec", "f1", "auc", "mf1",
             "recon_loss", "weighted_recon_loss", "disen_loss",
-            "weighted_disen_loss", "temp_loss", "weighted_temp_loss",
+            "weighted_disent_loss", "temp_loss", "weighted_temp_loss",
             "final_loss", "predicted_pos", "predicted_pos_og",
-            "prediction_speed", "num_nodes", "num_edges"}
+            "prediction_speed", "num_nodes", "num_edges",
+            # NOT config identity, and not constant within a trial:
+            # ``ce_weight`` is the cross-entropy class weight, recomputed on
+            # every round's augmented training graph
+            # (supervised_multi.py:598), and the leading ~0.0015 column is a
+            # per-row metric. Including either in the key splits one trial's
+            # 24 rows into fragments of 5/9/10 that are too small to contain a
+            # round-0 start AND its retention series, so every fragment is
+            # skipped and the extractor silently returns nothing.
+            "ce_weight"}
     config_cols = [c for c in df.columns
                    if c not in drop and not c.startswith("Unnamed")]
+    # The grid dimension is ``model_name``: a run may execute every model under
+    # the SAME trial index (all nine share trial 0, 1, 2), so "constant within
+    # a trial" does NOT identify the config -- model_name varies within a trial
+    # and a naive variation filter would delete the one column that separates
+    # the rows. Partition by (model_name, trial) explicitly, and only treat a
+    # column as noise if it varies *within* such a partition.
+    grid = ["model_name"] if "model_name" in df.columns else []
+    _str = df[config_cols].astype(str)
+    part = [df["trial"]] + [df[g] for g in grid]
+    varying = [c for c in config_cols
+               if _str.groupby(part)[c].nunique().max() > 1]
+    config_cols = [c for c in config_cols if c not in varying]
     config_key = df[config_cols].astype(str).agg("|".join, axis=1)
 
     for key, grp in df.assign(_cfg=config_key).groupby("_cfg"):
@@ -84,7 +132,8 @@ def round_metrics(df):
             final_recall = float(fr["rec"].iloc[0])
             final_prec = float(fr["prec"].iloc[0])
             rows.append({
-                "config": key[:60],
+                "config": (key[:key_width] if key_width else key),
+                "_cfg_full": key,
                 "trial": trial,
                 "RT-f1_0_start": f1_0_start * 100,
                 "RT-f1_0_end": f1_0_end * 100,

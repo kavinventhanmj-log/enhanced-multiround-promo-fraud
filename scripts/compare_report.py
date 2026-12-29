@@ -1,21 +1,38 @@
 #!/usr/bin/env python
-"""
-Author-vs-ours scoreboard for the multi-round adversarial promo fraud benchmark.
+"""Author-vs-ours scoreboard for the multi-round adversarial fraud benchmark.
 
 The author's numbers are their own five-trial control, reproduced from
-`vendor/author-tpne/result/` with their `extract_metrics.py`:
+``vendor/author-tpne/result/config_author_control`` with the authors' own
+metric definitions (``extract_metrics.py::round_metrics``):
 
-    RT-f1_0 start 66.56 +/- 0.75     RT-avg_f1 57.09 +/- 2.33
-    RT-recall_0    27.50 +/- 5.62    final_precision 31.01 +/- 4.16
-    final_auc      64.00 +/- 5.63
+    macro-F1 (the paper's ``eval_and_print`` uses ``average='macro'``):
+        RT-f1_0 start   66.56 +/- 0.75
+        RT-f1_0 end     67.49 +/- 2.24
+        RT-f1_0 gap      0.93 +/- 1.58
+        RT-avg_f1       57.09 +/- 2.33
+        final macro-F1  55.39 +/- 2.62
+        final accuracy  70.94 +/- 1.53
+        final precision 31.01 +/- 4.16
+        final recall    27.50 +/- 5.62
+        final ROC-AUC   64.00 +/- 5.63 (percent)
 
-Recall is reported by both sides, but recall alone is not comparable: it is
-bought by lowering the decision threshold. This script therefore also reports
-recall at a fixed precision floor, which is threshold-independent and is the
-only fair way to state the recall comparison.
+    binary positive-class F1 (derived from the stored confusion counts, since
+    our harness historically computed ``average='binary'``):
+        RT-f1_0 start   48.30 +/- 1.57
+        RT-f1_0 end     50.40 +/- 3.52
+        RT-f1_0 gap      2.10 +/- 2.42
+        RT-avg_f1       32.38 +/- 4.20
+        final binary-F1 29.06 +/- 4.81
+
+Both F1 definitions are reported separately so a macro number is never put
+against a binary one.  Accuracy is distinct from F1/recall/precision/AUC; the
+base paper does not report accuracy, so the author accuracy above is derived
+from the stored confusion matrices and marked as derived in the output.
+Precision/recall/accuracy/AUC are threshold-based or ranking metrics and are
+shared by both F1 definitions.
 
     python scripts/compare_report.py
-    python scripts/compare_report.py reports/refsched_author_3t.json
+    python scripts/compare_report.py reports/author_random_prop_5t.json
 """
 
 import glob
@@ -26,26 +43,71 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+#: Author control (n=5), percent.  Values are reproduced from the stored
+#: per-trial CSV; ``final_accuracy`` and the binary-F1 rows are derived from
+#: its confusion counts (tp/fp/tn/fn) because the paper reports macro-F1 only.
 AUTHOR = {
-    "RT-f1_0_start": (66.56, 0.75),
-    "RT-f1_0_end": (67.49, 2.24),
-    "RT-f1_0_gap": (0.93, 1.58),
-    "RT-avg_f1_t>0": (57.09, 2.33),
-    "RT-recall_0": (27.50, 5.62),
+    "RT-macro_f1_0_start": (66.56, 0.75),
+    "RT-macro_f1_0_end": (67.49, 2.24),
+    "RT-macro_f1_0_gap": (0.93, 1.58),
+    "RT-macro_avg_f1_t>0": (57.09, 2.33),
+    "final_macro_f1": (55.39, 2.62),
+    "RT-f1_0_start": (48.30, 1.57),
+    "RT-f1_0_end": (50.40, 3.52),
+    "RT-f1_0_gap": (2.10, 2.42),
+    "RT-avg_f1_t>0": (32.38, 4.20),
+    "final_binary_f1": (29.06, 4.81),
+    "RT-recall_0": (27.50, 5.62),       # final-query recall
     "final_precision": (31.01, 4.16),
+    "final_accuracy": (70.94, 1.53),    # derived from author confusion counts
     "final_auc": (64.00, 5.63),
+    "round0_recall": (50.54, 4.82),
+    "round0_precision": (46.59, 2.54),
+    "round0_accuracy": (76.56, 1.48),   # derived from author confusion counts
+    "round0_auc": (79.29, 0.89),
+    "retention_recall": (55.07, 5.14),
+    "retention_precision": (46.62, 3.61),
+    "retention_accuracy": (76.49, 1.90),
+    "retention_auc": (76.10, 3.12),
 }
-AUTHOR_TRIALS = 5
 
-METRIC_LABEL = {
-    "RT-f1_0_start": "round-0 F1",
-    "RT-f1_0_end": "round-0 F1, final",
-    "RT-f1_0_gap": "round-0 F1 gap (forgetting)",
-    "RT-avg_f1_t>0": "on-round F1",
-    "RT-recall_0": "final recall",
-}
-HIGHER_IS_BETTER = {k: True for k in METRIC_LABEL}
-HIGHER_IS_BETTER["RT-f1_0_gap"] = False      # smaller forgetting is better
+GROUPS = [
+    ("Macro-F1 (paper definition: sklearn average='macro')", [
+        ("RT-macro_f1_0_start", "round-0 F1 (initial)"),
+        ("RT-macro_f1_0_end", "round-0 F1 (final retention)"),
+        ("RT-macro_f1_0_gap", "round-0 F1 gap (forgetting)"),
+        ("RT-macro_avg_f1_t>0", "average on-round F1"),
+        ("final_macro_f1", "final-round macro-F1"),
+    ]),
+    ("Binary positive-class F1 (our harness legacy definition)", [
+        ("RT-f1_0_start", "round-0 F1 (initial)"),
+        ("RT-f1_0_end", "round-0 F1 (final retention)"),
+        ("RT-f1_0_gap", "round-0 F1 gap (forgetting)"),
+        ("RT-avg_f1_t>0", "average on-round F1"),
+        ("final_binary_f1", "final-round binary-F1"),
+    ]),
+    ("Shared final-round query metrics (precision/recall/accuracy/AUC)", [
+        ("RT-recall_0", "final recall"),
+        ("final_precision", "final precision"),
+        ("final_accuracy", "final accuracy *"),
+        ("final_auc", "final ROC-AUC"),
+    ]),
+    ("Round-0 and retention diagnostics", [
+        ("round0_recall", "round-0 recall"),
+        ("round0_precision", "round-0 precision"),
+        ("round0_accuracy", "round-0 accuracy *"),
+        ("round0_auc", "round-0 ROC-AUC"),
+        ("retention_recall", "retention recall"),
+        ("retention_precision", "retention precision"),
+        ("retention_accuracy", "retention accuracy *"),
+        ("retention_auc", "retention ROC-AUC"),
+    ]),
+]
+
+# Every row is "higher is better" -- including the gap, which is defined as
+# retention_end - round0_start, so a larger gap means the round-0 nodes were
+# retained (or improved) better after the later rounds.
+HIGHER_IS_BETTER = {k: True for k in AUTHOR}
 
 
 def mean_std(xs):
@@ -57,88 +119,60 @@ def mean_std(xs):
     return m, s
 
 
-def series(rec, key, last_only=False):
-    """Per-trial values for a top-level metric, taken from the raw rounds."""
-    out = []
-    for t in rec.get("per_trial", []):
-        rounds = t.get("rounds", [])
-        if not rounds:
-            continue
-        if key == "RT-f1_0_start":
-            out.append(t["round0"]["f1_initial"])
-        elif key == "RT-f1_0_end":
-            out.append(rounds[-1]["f1_round0_nodes"])
-        elif key == "RT-avg_f1_t>0":
-            out.append(sum(r["f1_query"] for r in rounds) / len(rounds))
-        elif key == "RT-recall_0":
-            out.append(rounds[-1]["recall_query"])
-    return out
-
-
-def extra(rec):
-    """Precision / AUC / recall-at-precision over the final round."""
-    prec, auc, rp30, rp50 = [], [], [], []
-    for t in rec.get("per_trial", []):
-        rounds = t.get("rounds", [])
-        if not rounds:
-            continue
-        r = rounds[-1]
-        if r.get("precision_query") is not None:
-            prec.append(r["precision_query"])
-        if r.get("auc_query") is not None:
-            auc.append(r["auc_query"])
-        if r.get("recall_at_p30") is not None:
-            rp30.append(r["recall_at_p30"])
-        if r.get("recall_at_p50") is not None:
-            rp50.append(r["recall_at_p50"])
-    return {
-        "final_precision": mean_std(prec),
-        "final_auc": mean_std(auc),
-        "recall@p>=0.30": mean_std(rp30),
-        "recall@p>=0.50": mean_std(rp50),
-    }
-
-
 def load(path):
     if os.path.isabs(path):
         return json.load(open(path))
     return json.load(open(os.path.join(ROOT, path)))
 
 
+def _summary(rec):
+    """Top-level summary for new reports; recompute for legacy reports."""
+    if "per_trial" not in rec:
+        return rec
+    try:
+        from compare_tpne import rt_metrics
+        computed = rt_metrics(rec["per_trial"])
+    except Exception:                                    # noqa: BLE001
+        return rec
+    merged = dict(computed)
+    merged.update({k: v for k, v in rec.items() if v is not None})
+    return merged
+
+
 def block(name, path, rec):
-    ours = {k: mean_std(series(rec, k)) for k in METRIC_LABEL}
-    ex = extra(rec)
-    print(f"\n{'='*84}\n{name}   ({os.path.basename(path)}, n={len(rec.get('per_trial', []))}, "
-          f"rounds={rec.get('n_rounds')})\n{'='*84}")
-    print(f"{'Metric':<26}{'Author':>17}{'Ours':>19}{'Delta':>10}{'  ':<4}")
-    print(f"{'':<26}{'n=5':>17}{'n='+str(len(rec.get('per_trial', []))):>19}")
-    print("-" * 84)
+    summary = _summary(rec)
+    n = len(rec.get("per_trial", []))
+    print(f"\n{'='*88}\n{name}   ({os.path.basename(path)}, n={n}, "
+          f"rounds={rec.get('n_rounds')})\n{'='*88}")
     wins = ties = losses = 0
-    for k, label in METRIC_LABEL.items():
-        am, asd = AUTHOR[k]
-        om, osd = ours[k]
-        if om is None:
-            print(f"{label:<26}{am:>10.2f} ±{asd:<5.2f}{'n/a':>19}")
-            continue
-        d = om - am
-        better = (d > 0) if HIGHER_IS_BETTER[k] else (d < 0)
-        if abs(d) < 0.5:
-            mark, ties = "~", ties + 1
-        elif better:
-            mark, wins = "WIN", wins + 1
-        else:
-            mark, losses = "LOSS", losses + 1
-        print(f"{label:<26}{am:>10.2f} ±{asd:<5.2f}{om:>11.2f} ±{osd:<5.2f}"
-              f"{d:>+10.2f}  {mark}")
-    print("-" * 84)
-    print("Not comparable across sides (author reports these, ours are new):")
-    for k in ("final_precision", "final_auc", "recall@p>=0.30", "recall@p>=0.50"):
-        am = AUTHOR.get(k)
-        om = ex.get(k)
-        astr = f"{am[0]:.2f} ±{am[1]:.2f}" if am else "not reported"
-        ostr = f"{om[0]:.2f} ±{om[1]:.2f}" if om and om[0] is not None else "not recorded"
-        print(f"  {k:<20} author: {astr:<16} ours: {ostr}")
-    print(f"\n  headline metrics: {wins} win, {ties} tie, {losses} loss")
+    for title, rows in GROUPS:
+        print(f"\n-- {title}")
+        print(f"{'Metric':<30}{'Author':>17}{'Ours':>19}{'Delta':>10}  verdict")
+        print("-" * 88)
+        for key, label in rows:
+            am, asd = AUTHOR[key]
+            ov, osd = summary.get(key), summary.get(key + "_std")
+            if ov is None:
+                print(f"{label:<30}{am:>10.2f} ±{asd:<5.2f}{'n/a':>19}")
+                continue
+            om, osd = 100.0 * float(ov), 100.0 * float(osd or 0.0)
+            d = om - am
+            better = (d > 0) if HIGHER_IS_BETTER[key] else (d < 0)
+            if abs(d) < 0.5:
+                mark, ties = "~", ties + 1
+            elif better:
+                mark, wins = "WIN", wins + 1
+            else:
+                mark, losses = "LOSS", losses + 1
+            print(f"{label:<30}{am:>10.2f} ±{asd:<5.2f}"
+                  f"{om:>11.2f} ±{osd:<5.2f}{d:>+10.2f}  {mark}")
+        print("-" * 88)
+    print(f"\n  scoreline: {wins} win, {ties} tie, {losses} loss")
+    print("  * accuracy is reported separately from F1/recall/precision/AUC;")
+    print("    the base paper does not report it, so the author value is")
+    print("    derived from the stored confusion matrices.")
+    print("  Binary-F1 author values are likewise derived from confusion counts;")
+    print("  macro-F1 is the authors' own reported F1 definition.")
     return wins, ties, losses
 
 
@@ -149,7 +183,7 @@ def main():
     else:
         paths = sorted(glob.glob(os.path.join(ROOT, "reports", "*.json")))
         paths = [p for p in paths
-                 if os.path.getmtime(p) > os.path.getmtime(__file__) - 86400 * 3]
+                 if os.path.getmtime(p) > os.path.getmtime(__file__) - 86400 * 7]
     if not paths:
         print("no report files given and none recently modified")
         return 0

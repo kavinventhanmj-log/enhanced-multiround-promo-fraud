@@ -15,11 +15,13 @@ export default function DecisionMix({ decisions, config }) {
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2 className="panel-title">Decision mix</h2>
-        <span className="hint">current session</span>
+        <div>
+          <h2 className="panel-title">Decision mix</h2>
+          <span className="hint">current session decision distribution</span>
+        </div>
       </div>
       {total === 0 ? (
-        <div className="empty-state">No decisions yet — start a stream</div>
+        <div className="empty-state">No decisions yet — start a stream in Step 01 to see the split.</div>
       ) : (
         <div className="mix-donut-wrap">
           <DecisionDonut allow={d.allow || 0} review={d.review || 0} block={d.block || 0} />
@@ -51,7 +53,7 @@ export default function DecisionMix({ decisions, config }) {
         </div>
       </div>
       <div className="thresholds">
-        <span className="hint">bands</span>
+        <span className="hint">thresholds</span>
         <code>review ≥ {th.review ?? '—'}</code>
         <code>block ≥ {th.block ?? '—'}</code>
       </div>

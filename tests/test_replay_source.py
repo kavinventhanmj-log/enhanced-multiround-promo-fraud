@@ -247,12 +247,14 @@ class TestPacer(unittest.TestCase):
         from backend.sources.replay import _Pacer
         for rate in (5.0, 20.0, 200.0, 2000.0):
             pacer = _Pacer(rate, threading.Event())
+            n = 50
             t0 = time.perf_counter()
-            for _ in range(5):
+            for _ in range(n):
                 pacer.wait()
             elapsed = time.perf_counter() - t0
-            expected = 5.0 / rate
-            # never faster than requested, and not orders of magnitude slower
+            expected = n / rate
+            # A pacer may absorb sub-millisecond residuals, so measure enough
+            # events that the timer floor is a small fraction of the window.
             self.assertGreaterEqual(elapsed, expected * 0.9, "rate %.0f" % rate)
             self.assertLess(elapsed, expected + 1.0, "rate %.0f" % rate)
 

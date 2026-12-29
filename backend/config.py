@@ -38,7 +38,7 @@ DEFAULT_CONFIG = {
     "retrain_interval_seconds": 60,  # or the wall-clock guarantee between refits
     "buffer_max_labels": 3000,       # rolling labeled window kept per source
 
-    # Model hyper-parameters (see MODELS_REFERENCE.md §3)
+    # Model hyper-parameters
     "xgb_rounds": 200,
     "xgb_extra_rounds": 50,
     "hist_max_iter": 200,

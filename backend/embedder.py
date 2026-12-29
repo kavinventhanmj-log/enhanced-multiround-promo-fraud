@@ -7,9 +7,9 @@ This restores the two contributions of
     detection", Social Network Analysis and Mining (2026),
     doi:10.1007/s13278-025-01566-0
 
-which the single-app rebuild had dropped entirely (see
-``Research paper/_report_content_ch123.py`` §1.5 and §2.8 of the Phase I report,
-which explicitly list graph embeddings as out of scope).
+which the single-app rebuild had dropped entirely. The streaming backend uses
+this module lazily: it is optional research infrastructure, not required by the
+live detector (see ``README.md``).
 
 TPNE produces, for every account, a *static* half and a *temporal* half of an
 embedding, trained self-supervised by three objectives (paper §5.2):
@@ -92,6 +92,56 @@ def available() -> bool:
     return True
 
 
+def propagated_features(features, edge_index, hops: int = 2,
+                        normalize: bool = True, eps: float = 1e-9):
+    """Label-free multi-hop graph propagation view of the raw node features.
+
+    Returns the concatenation ``[h_0, h_1, ..., h_hops]`` where ``h_0`` is the
+    row-normalised raw feature matrix and every subsequent layer is the mean
+    aggregation of the previous one over the undirected graph (with self
+    loops), followed by row normalisation.  This is exactly the parameterless
+    GIN-style propagation used inside TPNE's ``_propagate_np``, but evaluated
+    directly as a feature map.
+
+    Why it exists: the learned TPNE embedding compresses the 10 Tolokers
+    features into 384 dimensions through an unsupervised objective and loses
+    some of the raw-feature signal (round-0 ROC-AUC ~0.82 vs ~0.833 for this
+    view, and the gap is larger for query clones in later rounds).  The
+    propagation view keeps the raw signal while adding neighbourhood context,
+    and carries no labels or test targets, so using it does not leak the
+    evaluation labels.  Concatenating the three views is the ``prop`` feature
+    mode of ``scripts/upgraded_tpne.py``.
+    """
+    import scipy.sparse as sp
+
+    x = np.asarray(features, dtype=np.float64)
+    n = x.shape[0]
+    if n == 0:
+        return x
+    h = x
+    if normalize:
+        h = h / (np.linalg.norm(h, axis=1, keepdims=True) + eps)
+    layers = [h]
+    if int(hops) <= 0:
+        return layers[0]
+    src, dst = np.asarray(edge_index[0], dtype=np.int64), \
+        np.asarray(edge_index[1], dtype=np.int64)
+    keep = (src >= 0) & (dst >= 0) & (src < n) & (dst < n)
+    src, dst = src[keep], dst[keep]
+    a = sp.csr_matrix((np.ones(len(src), dtype=np.float64), (src, dst)),
+                      shape=(n, n))
+    a = a + sp.eye(n, format="csr", dtype=np.float64)
+    deg = np.asarray(a.sum(axis=1)).ravel()
+    deg[deg == 0] = 1.0
+    p = sp.diags(1.0 / deg) @ a
+    for _ in range(int(hops)):
+        h = p @ h
+        if normalize:
+            h = h / (np.linalg.norm(h, axis=1, keepdims=True) + eps)
+        layers.append(h)
+    return np.concatenate(layers, axis=1)
+
+
 # ---------------------------------------------------------------------------
 # Author's original embedder
 # ---------------------------------------------------------------------------
@@ -115,7 +165,9 @@ class AuthorTemporalEmbedder:
 
     def __init__(self, h_feats=64, num_layers=2, round_window=7,
                  temporal_agg="weight", alpha=1.0, beta=1.0,
-                 loss_type="ndist", device="cpu", **kwargs):
+                 loss_type="ndist", loss_sample=True, loss_sample_ratio=0.1,
+                 dropout_rate=0.1, act_name="LeakyReLU", norm_name="layer",
+                 tloss_type="normal", device="cpu", verbose=0, **kwargs):
         torch = torch_stack()
         if torch is None:
             raise RuntimeError("torch is required for AuthorTemporalEmbedder")
@@ -145,6 +197,29 @@ class AuthorTemporalEmbedder:
         self._kwargs = kwargs
         self._loss_type = loss_type
         self._temporal_agg = temporal_agg
+        # The reference control (config_author_control.json / the defaults in
+        # utils_const.py) does not run TemporalEmbedder with its class
+        # defaults: it sets loss_sample=True, norm_name='layer',
+        # act_name='LeakyReLU' and dropout_rate=0.1.  Those values are
+        # load-bearing (LayerNorm vs BatchNorm changes the embedding scale;
+        # loss sampling changes both the training objective and its cost), so
+        # this adapter passes them explicitly instead of silently inheriting
+        # the class defaults (ReLU / batch / no sampling / dropout 0.5).
+        self._model_kwargs = dict(
+            loss_sample=bool(loss_sample),
+            loss_sample_ratio=float(loss_sample_ratio),
+            dropout_rate=float(dropout_rate),
+            act_name=str(act_name),
+            norm_name=str(norm_name),
+            tloss_type=str(tloss_type),
+            verbose=int(verbose),
+        )
+        self.loss_sample = bool(loss_sample)
+        self.loss_sample_ratio = float(loss_sample_ratio)
+        self.dropout_rate = float(dropout_rate)
+        self.act_name = str(act_name)
+        self.norm_name = str(norm_name)
+        self.tloss_type = str(tloss_type)
 
     # ------------------------------------------------------------------ build
     def _to_dgl(self, graph):
@@ -182,7 +257,7 @@ class AuthorTemporalEmbedder:
                 temporal_agg=self._temporal_agg,
                 alpha=self.alpha, beta=self.beta,
                 loss_type=self._loss_type, device=self.device,
-                **self._kwargs)
+                **self._model_kwargs, **self._kwargs)
             self._in_feats = in_feats
 
     # --------------------------------------------------------------- embedding
@@ -191,6 +266,7 @@ class AuthorTemporalEmbedder:
         feats = np.asarray(graph["features"], dtype=np.float32)
         self._ensure(feats.shape[1])
         g = self._to_dgl(graph)
+        self._model.eval()
         with torch.no_grad():
             h = self._model.embed_nodes(g, g.ndata["feature"])
         self.refit_count += 1
@@ -219,12 +295,21 @@ class AuthorTemporalEmbedder:
         g = self._to_dgl(graph)
         x = g.ndata["feature"]
         opt = torch.optim.Adam(self._model.parameters(), lr=lr)
+        # The reference resets ``dist_calculated`` once per round before
+        # optimisation (EmbedBoost.train_embedder), so the non-parametric
+        # distance target is recomputed on this round's graph/ages and kept
+        # fixed for the epochs of this round.  Without the reset it would stay
+        # stale from the previous round (or from round 0) because the adapter
+        # reuses one module instance across rounds.
+        self._model.dist_calculated = False
+        self._model.current_dists = None
         last = {}
         best = float("inf")
         best_state = None
         stale = 0
         ran = 0
         for _ in range(int(epochs)):
+            self._model.train()
             opt.zero_grad()
             _h, loss = self._model.forward(g, x)
             loss.backward()
@@ -248,6 +333,7 @@ class AuthorTemporalEmbedder:
         if patience and best_state is not None:
             self._model.load_state_dict(best_state)
             last["best_loss"] = best
+        self._model.eval()
         last["epochs_run"] = ran
         self.last_loss = last
         self.pretrained = True
@@ -263,6 +349,10 @@ class AuthorTemporalEmbedder:
                 "h_feats": self.h_feats, "num_layers": self.num_layers,
                 "round_window": self.round_window,
                 "alpha": self.alpha, "beta": self.beta,
+                "loss_sample": self.loss_sample,
+                "dropout_rate": self.dropout_rate,
+                "act_name": self.act_name,
+                "norm_name": self.norm_name,
                 "pretrained": bool(self.pretrained),
                 "refit_count": self.refit_count,
                 "last_loss": dict(self.last_loss)}

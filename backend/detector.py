@@ -1,6 +1,6 @@
 """The adaptive 3-model ensemble detector.
 
-Models (the project's canonical trio, see MODELS_REFERENCE.md):
+Models (the project's canonical trio, configured in backend/config.py):
   * XGBoost                - gradient-boosted trees, warm-started by resuming
                              the underlying booster (`xgb_model=`) on each refit
   * HistGradientBoosting   - histogram-based GBDT.  Grown by raising `max_iter`
@@ -511,6 +511,45 @@ class ThreeModelEnsemble:
         floor = WEIGHT_FLOOR_FRACTION * best
         total = sum(max(v, floor) for v in scores.values())
         return {name: max(scores[name], floor) / total for name in available}
+
+    def set_weights_from_validation(self, X_val, y_val):
+        """Re-derive the ADS weights from a caller-supplied validation split.
+
+        The streaming path computes weights from the internal rolling holdout
+        (``_holdout_indices``).  That is the right default for the live
+        application, where there is no round structure.
+
+        Under the base paper's multi-round protocol there *is* a held-out
+        ``val_mask`` for the round, and the adaptive weights have to be
+        estimated there: the round-0 retention set is the metric under
+        evaluation and the query set is the adversarial target, so neither may
+        influence the blend.  Without this the ensemble is not actually
+        adaptive *within* the scenario -- it is adapting on an unrelated
+        sliding window.
+
+        Returns the weights it installed, or ``None`` when the split is
+        unusable (too few rows, single class, no model available), in which
+        case the previous weights are left untouched.
+        """
+        X_val = np.asarray(X_val, dtype=float)
+        y_val = np.asarray(y_val, dtype=int)
+        if X_val.ndim != 2 or len(y_val) < 4 or len(np.unique(y_val)) < 2:
+            return None
+        with self._lock:
+            models = self._models_locked()
+        if not models:
+            return None
+        preds, metrics = self._evaluate(models, X_val, y_val)
+        available = [m for m in MODEL_NAMES if m in preds]
+        if not available:
+            return None
+        weights = self._weights_from(metrics, available)
+        if not weights:
+            return None
+        with self._lock:
+            self._weights = weights
+            self._metrics = metrics
+        return weights
 
     # ------------------------------------------------------------ predict
     def predict_proba(self, X_row):

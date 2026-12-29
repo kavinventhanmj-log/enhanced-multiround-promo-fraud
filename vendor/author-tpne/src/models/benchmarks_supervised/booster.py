@@ -223,6 +223,18 @@ class GraphBoost():
     ### SET/RELEASE GRAPH ###
     def set_graph(self, graph, round_num, device, **kwargs):
         self.graph = graph.to(device)
+
+        # Initialize ps_label/ps_train_mask.
+        #
+        # GraphBoost is not an nn.Module and does not inherit BaseModel, so it
+        # never ran BaseModel.set_graph -- but GraphBoost.train reads
+        # graph.ndata['ps_label'] and ['ps_train_mask']. Without this the very
+        # first call raises KeyError: 'ps_label' and the `XGB` baseline cannot
+        # be run from the released code at all. Mirrors BaseModel.set_graph
+        # lines 34-35 exactly.
+        self.graph.ndata['ps_label'] = self.graph.ndata['label'].clone()
+        self.graph.ndata['ps_train_mask'] = self.graph.ndata['train_mask'].clone()
+
         self.preprocess_graph(round_num)
 
     def release_graph (self):

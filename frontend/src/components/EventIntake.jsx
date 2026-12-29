@@ -7,7 +7,7 @@ const PRESETS = [
   { label: 'Unlabeled', value: { "account_id": "new-acct-003", "amount": 105.9, "counterparties": ["dev-99"] } },
 ];
 
-export default function EventIntake({ running }) {
+export default function EventIntake({ running, onResult }) {
   const [account, setAccount] = useState('test-acct-001');
   const [amount, setAmount] = useState('100');
   const [label, setLabel] = useState('');
@@ -20,6 +20,7 @@ export default function EventIntake({ running }) {
     try {
       const r = await ingestEvent(payload);
       setResult(r);
+      onResult?.(r);
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -41,15 +42,20 @@ export default function EventIntake({ running }) {
 
   return (
     <section className="panel">
-      <div className="panel-head"><h2>Manual event intake</h2><span className="hint">POST /api/events/ingest · works in every mode</span></div>
-      <p className="muted" style={{ marginTop: 0 }}>
+      <div className="panel-head">
+        <div>
+          <h2 className="panel-title">Manual event intake</h2>
+          <span className="hint">POST /api/events/ingest · works in every mode</span>
+        </div>
+      </div>
+      <p className="intake-desc">
         Simulate a producer posting a canonical event. Fill in a payload and it is scored immediately.
       </p>
 
       <div className="preset-row">
-        <span className="hint">Quick presets:</span>
+        <span className="hint">Quick presets</span>
         {PRESETS.map((p) => (
-          <button key={p.label} className="ghost tiny" onClick={() => send(p.value)}>{p.label}</button>
+          <button key={p.label} type="button" className="ghost tiny" onClick={() => send(p.value)}>{p.label}</button>
         ))}
       </div>
 
@@ -63,23 +69,27 @@ export default function EventIntake({ running }) {
           <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </label>
         <label className="field">
-          <span>Label (optional)</span>
+          <span>Known label (optional)</span>
           <select value={label} onChange={(e) => setLabel(e.target.value)}>
-            <option value="">unknown</option>
+            <option value="">Unknown</option>
             <option value="1">1 — fraud</option>
             <option value="0">0 — genuine</option>
           </select>
         </label>
-        <button className="primary" disabled={busy || !running}>{busy ? 'Ingesting…' : 'Ingest event'}</button>
+        <div className="intake-actions">
+          <button className="primary" disabled={busy || !running}>{busy ? 'Ingesting…' : 'Ingest event'}</button>
+          {!running && <span className="hint">Start a stream first to enable manual intake.</span>}
+        </div>
       </form>
 
       {err && <div className="banner error">{err}</div>}
       {result && (
         <div className="ingest-result">
           <span className={`chip dec-${result.decision}`}>{result.decision}</span>
+          <span>{result.source || 'webhook'}</span>
           <span>probability <b>{result.prob}</b></span>
           <span>label {result.label ?? 'unknown'}</span>
-          <code className="muted">{result.event_id}</code>
+          <code>{result.event_id}</code>
         </div>
       )}
     </section>

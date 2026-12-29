@@ -10,7 +10,7 @@ Every source contributes a fixed-length numeric vector:
 
 Each source therefore has its own ensemble with its own column list
 (`columns_for(source)`).  The three models are written from scratch but keep
-the hyper-parameter conventions documented in MODELS_REFERENCE.md.
+the hyper-parameter defaults documented in backend/config.py.
 """
 import bisect
 import math
