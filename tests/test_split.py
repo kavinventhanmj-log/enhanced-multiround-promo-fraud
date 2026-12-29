@@ -22,7 +22,7 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, "scripts"))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "benchmark", "core"))
 
 import upgraded_tpne  # noqa: E402
 
@@ -71,12 +71,12 @@ class TestNaiveSliceWouldLeak(unittest.TestCase):
 
 class TestPipelineUsesIndexArrays(unittest.TestCase):
     def test_head_is_fit_on_train_indices(self):
-        src = open(os.path.join(ROOT, "scripts", "upgraded_tpne.py")).read()
+        src = open(os.path.join(ROOT, "scripts", "benchmark", "core", "upgraded_tpne.py")).read()
         self.assertIn("head.fit(X0[train_idx], y_all[train_idx])", src)
         self.assertNotIn("X0[:split]", src)
 
     def test_threshold_is_tuned_on_val_indices(self):
-        src = open(os.path.join(ROOT, "scripts", "upgraded_tpne.py")).read()
+        src = open(os.path.join(ROOT, "scripts", "benchmark", "core", "upgraded_tpne.py")).read()
         self.assertIn("head, X0[val_idx], y_all[val_idx])", src)
         self.assertNotIn("X0[val_slice]", src)
 
@@ -91,7 +91,7 @@ class TestDualRoundsRetentionUsesIndices(unittest.TestCase):
     """
 
     def setUp(self):
-        with open(os.path.join(ROOT, "scripts", "upgraded_tpne.py")) as fh:
+        with open(os.path.join(ROOT, "scripts", "benchmark", "core", "upgraded_tpne.py")) as fh:
             self.src = fh.read()
 
     def test_no_slice_endpoint_indexing_remains(self):

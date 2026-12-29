@@ -6,7 +6,7 @@ state, and that the review budget was spent without producing any label.
 import time
 import unittest
 
-from backend.livesim import LiveSimulation
+from backend.runtime.livesim import LiveSimulation
 
 
 def config(**over):

@@ -158,7 +158,7 @@ class EthereumSource:
 
     # ------------------------------------------------------------ event build
     def _event_from_tx(self, tx, block_number, block_ts, tx_index, tx_count=1):
-        from backend.events import normalize_event
+        from backend.core.domain.events import normalize_event
 
         fr = (tx.get("from") or "").lower()
         to = (tx.get("to") or "").lower()

@@ -7,8 +7,8 @@ These lock in the bugs found in the audit:
 """
 import unittest
 
-from backend.events import normalize_event
-from backend.features import (ORACLE_COLUMNS, PROFILE_COLUMNS, FeatureBuilder,
+from backend.core.domain.events import normalize_event
+from backend.core.detection.features import (ORACLE_COLUMNS, PROFILE_COLUMNS, FeatureBuilder,
                               columns_for, decision_from_prob)
 
 

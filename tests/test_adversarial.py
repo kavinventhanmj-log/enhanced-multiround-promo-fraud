@@ -13,9 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 
-from backend.events import SOURCES, validate_event
-from backend.features import columns_for
-from backend.sources.adversarial import AdversarialScenario
+from backend.core.domain.events import SOURCES, validate_event
+from backend.core.detection.features import columns_for
+from backend.research.adversarial.scenario import AdversarialScenario
 
 
 def _graph(n=200, d=8, pos_frac=0.2, seed=0):
@@ -193,7 +193,7 @@ class TestScenario(unittest.TestCase):
             self.assertEqual(ev["source"], "adver")
             self.assertIn(ev["event_id"], {e["event_id"] for e in events})
         # the native map must cover every declared *native* column
-        from backend.features import NATIVE_COLUMNS
+        from backend.core.detection.features import NATIVE_COLUMNS
         nat_keys = set(events[-1].get("nat") or {})
         declared = set(NATIVE_COLUMNS["adver"])
         self.assertEqual(declared - nat_keys, set(),

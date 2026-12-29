@@ -31,9 +31,11 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "benchmark" / "core"))
+sys.path.insert(0, str(ROOT / "scripts" / "benchmark" / "ablation"))
+sys.path.insert(0, str(ROOT / "scripts" / "benchmark" / "reporting"))
 
-from backend.sources.adversarial import AdversarialScenario  # noqa: E402
+from backend.research.adversarial.scenario import AdversarialScenario  # noqa: E402
 
 
 def _toy_graph(n=200, d=4, seed=0):
@@ -138,7 +140,7 @@ class TestTupleUnpack(unittest.TestCase):
 
     def test_compare_tpne_unpacks_it(self):
         """Guard the specific call site that forgot."""
-        src = (ROOT / "scripts" / "compare_tpne.py").read_text()
+        src = (ROOT / "scripts" / "benchmark" / "core" / "compare_tpne.py").read_text()
         self.assertNotIn("query = scenario.next_round()", src,
                          "compare_tpne must unpack next_round()")
 
@@ -158,7 +160,7 @@ class TestAdaptiveWeights(unittest.TestCase):
     """AMDL weights must be re-derivable from the round's validation split."""
 
     def _ens(self):
-        from backend.detector import ThreeModelEnsemble
+        from backend.core.detection.detector import ThreeModelEnsemble
         rng = np.random.default_rng(0)
         cfg = {"seed": 1, "min_fit_labels": 10, "buffer_max_labels": 10000,
                "retrain_interval_events": 10 ** 9,
@@ -209,7 +211,7 @@ class TestMetricCompleteness(unittest.TestCase):
                                1.0)
 
     def test_benchmark_matrix_emits_precision_and_auc(self):
-        src = (ROOT / "scripts" / "benchmark_matrix.py").read_text()
+        src = (ROOT / "scripts" / "benchmark" / "ablation" / "benchmark_matrix.py").read_text()
         for key in ("precision_query", "auc_query", "recall_at_p30",
                     "recall_at_p50", '"precision"', '"auc"'):
             self.assertIn(key, src,
@@ -221,18 +223,18 @@ class TestProtocolDefaults(unittest.TestCase):
     """Defaults that must match the reference schedule."""
 
     def test_embedder_defaults_to_the_reference_encoder(self):
-        src = (ROOT / "scripts" / "upgraded_tpne.py").read_text()
+        src = (ROOT / "scripts" / "benchmark" / "core" / "upgraded_tpne.py").read_text()
         self.assertIn('ap.add_argument("--embedder", default="author"', src)
 
     def test_reference_epoch_budget_is_the_default(self):
-        src = (ROOT / "scripts" / "upgraded_tpne.py").read_text()
+        src = (ROOT / "scripts" / "benchmark" / "core" / "upgraded_tpne.py").read_text()
         self.assertIn('"--pretrain-epochs", type=int, default=500', src)
         self.assertIn('"--pretrain-epochs-round", type=int, default=300', src)
         self.assertIn('"--patience", type=int, default=75', src)
 
     def test_scenario_default_is_replay_not_relative(self):
         """`relative` was a 6.1x defect; nothing may silently reintroduce it."""
-        src = (ROOT / "scripts" / "compare_tpne.py").read_text()
+        src = (ROOT / "scripts" / "benchmark" / "core" / "compare_tpne.py").read_text()
         self.assertNotIn('"adver_mod": "relative"', src)
         self.assertEqual(AdversarialScenario(_toy_graph()).adver_mod, "replay")
 
@@ -310,7 +312,7 @@ class TestAuthorExtractor(unittest.TestCase):
                 / "config_author_control")
         if not path.exists():
             self.skipTest("author control results not present")
-        sys.path.insert(0, str(ROOT / "scripts"))
+        sys.path.insert(0, str(ROOT / "scripts" / "benchmark" / "reporting"))
         from summarize_table_a import summarize
         rows, _ = summarize(path)
         e = rows.get("XGB-SP")
@@ -522,7 +524,7 @@ class TestBinaryMacroMetrics(unittest.TestCase):
 
 class TestPropagatedFeatures(unittest.TestCase):
     def test_shape_and_label_free_propagation(self):
-        from backend.embedder import propagated_features
+        from backend.research.embedding.embedder import propagated_features
         rng = np.random.default_rng(0)
         X = rng.random((10, 4))
         ei = np.vstack([np.arange(9), np.arange(1, 10)])
@@ -536,7 +538,7 @@ class TestPropagatedFeatures(unittest.TestCase):
     def test_no_labels_or_targets_argument(self):
         """The view must be computable from features and edges alone."""
         import inspect
-        from backend.embedder import propagated_features
+        from backend.research.embedding.embedder import propagated_features
         params = set(inspect.signature(propagated_features).parameters)
         self.assertEqual(params, {"features", "edge_index", "hops",
                                   "normalize", "eps"})

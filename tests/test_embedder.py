@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 
-from backend import embedder as emb
+from backend.research.embedding import embedder as emb
 
 
 def _toy_graph(n=60, d=10, seed=0):

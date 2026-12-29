@@ -14,7 +14,7 @@ import unittest
 
 import numpy as np
 
-from backend.detector import (HOLDOUT_FRACTION, MIN_HOLDOUT_PER_CLASS,
+from backend.core.detection.detector import (HOLDOUT_FRACTION, MIN_HOLDOUT_PER_CLASS,
                               MODEL_NAMES, WEIGHT_FLOOR_FRACTION,
                               ThreeModelEnsemble)
 

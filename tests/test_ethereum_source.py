@@ -222,7 +222,7 @@ class TestEventShape(unittest.TestCase):
         self.assertEqual(len(flagged), 1)
         self.assertEqual(flagged[0]["nat"]["scam_match"], 1.0)
         # the oracle flag must never leak into a feature vector
-        from backend.features import ORACLE_COLUMNS
+        from backend.core.detection.features import ORACLE_COLUMNS
         self.assertIn("scam_match", ORACLE_COLUMNS)
 
     def test_matcher_optional(self):

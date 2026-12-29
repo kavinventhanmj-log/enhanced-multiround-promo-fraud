@@ -1,13 +1,13 @@
 """Tests for the HTTP surface: review API, ingest, lifecycle, SSE contract.
 
-`backend.app` keeps the simulation in a module global, so every test resets it
+`backend.api.app` keeps the simulation in a module global, so every test resets it
 to make sure a session from an earlier test cannot leak into the next one.
 """
 import json
 import unittest
 
-import backend.app as appmod
-from backend.app import create_app
+import backend.api.app as appmod
+from backend.api.app import create_app
 
 
 def config(**over):
@@ -116,7 +116,7 @@ class TestIngest(ApiTestCase):
     def test_supplied_label_hint_never_reaches_the_model(self):
         """A webhook label must not become a feature: `label_hint` is oracle-only,
         so a model trained on it would be reading the answer off the input."""
-        from backend.features import ORACLE_COLUMNS, FeatureBuilder
+        from backend.core.detection.features import ORACLE_COLUMNS, FeatureBuilder
         self.assertIn("label_hint", ORACLE_COLUMNS)
         r = self.client.post("/api/events/ingest", json={
             "account_id": "leaky", "amount": 1.0, "label": 1})

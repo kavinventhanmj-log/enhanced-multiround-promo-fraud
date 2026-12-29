@@ -15,8 +15,8 @@ Accepted layouts (any of these):
 Fetch helpers / instructions (run from the repo root):
 
 ```
-python scripts/fetch_ieee.py          # try kagglehub, else prints instructions
-python scripts/fetch_ieee.py --merged # else place final_fraud_dataset.csv here
+python scripts/data/fetch_ieee.py          # try kagglehub, else prints instructions
+python scripts/data/fetch_ieee.py --merged # else place final_fraud_dataset.csv here
 ```
 
 Permissions: the official dataset is under **Kaggle competition terms** —
@@ -26,7 +26,7 @@ and do **not** redistribute the CSVs (this is why the folder is gitignored).
 ## Scam-address list for the live Ethereum stream (optional)
 
 `scam_addresses.csv` — known-bad Ethereum addresses that the label bridge
-(`backend/labels.py`) matches against streamed transactions. Auto-detected
+(`backend/core/domain/labels.py`) matches against streamed transactions. Auto-detected
 columns, e.g.:
 
 ```csv

@@ -32,7 +32,7 @@ def main():
     _check_packages()
 
     from backend.config import load_config
-    from backend.app import create_app
+    from backend.api.app import create_app
     from backend.sources.replay import available_ieee_files
 
     cfg = load_config()

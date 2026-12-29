@@ -3,7 +3,7 @@ detector.  The pipeline treats these exactly like any other source."""
 import time
 import uuid
 
-from backend.events import normalize_event
+from backend.core.domain.events import normalize_event
 
 
 def parse_payload(payload, source="webhook"):
@@ -18,7 +18,7 @@ def parse_payload(payload, source="webhook"):
         raise ValueError("payload must be a JSON object")
 
     if "source" in payload and "event_id" in payload:
-        from backend.events import validate_event
+        from backend.core.domain.events import validate_event
         return validate_event(payload)
 
     account_id = payload.get("account_id") or payload.get("account") or payload.get("id")
@@ -31,7 +31,7 @@ def parse_payload(payload, source="webhook"):
     native.setdefault("n_attrs", float(len(payload.get("counterparties") or [])))
     native.setdefault("label_hint", 1.0 if payload.get("label") else 0.0)
 
-    from backend.events import validate_event
+    from backend.core.domain.events import validate_event
     # validate the *normalised* event: a caller-supplied label outside {0, 1}
     # must be a 400, not a graph KeyError several layers downstream
     return validate_event(normalize_event(

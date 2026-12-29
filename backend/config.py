@@ -73,7 +73,7 @@ DEFAULT_CONFIG = {
         "sample_size": 10000,        # rows generated for the sample fallback
         # Pass the anonymised V1..V339 columns through to the model instead of
         # keeping only a missing-value count. Off by default because it widens
-        # the vector from 26 to ~365 columns; scripts/evaluate.py --v-features
+        # the vector from 26 to ~365 columns; scripts/evaluation/evaluate.py --v-features
         # measures whether it is worth it.
         "use_v_features": False,
     },

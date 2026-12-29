@@ -8,7 +8,7 @@ in `TransactionDT` order at `events_per_sec`, which is where "real dataset" and
 Accepted layouts (auto-discovered under data/):
   * `train_transaction.csv` (+ optional `train_identity.csv`)
   * `final_fraud_dataset.csv`  (pre-merged single-file variant)
-Run `python scripts/fetch_ieee.py` for download instructions / one-shot fetch.
+Run `python scripts/data/fetch_ieee.py` for download instructions / one-shot fetch.
 
 Loading is *sliced and lazy*:
   * the CSV is read, sorted by `TransactionDT` and truncated to the configured
@@ -155,7 +155,7 @@ class IeeeReplaySource:
                 "loaded": False,
                 "error": "IEEE-CIS file not found.",
                 "searched": self.data_dir,
-                "hint": "see scripts/fetch_ieee.py and data/README.md",
+                "hint": "see scripts/data/fetch_ieee.py and data/README.md",
             }
 
         if frame is None or (not self.sample and frame.empty):
@@ -164,7 +164,7 @@ class IeeeReplaySource:
                 "error": "IEEE-CIS file was empty or unreadable.",
                 "searched": self.data_dir,
                 "path": self.loaded_path,
-                "hint": "see scripts/fetch_ieee.py and data/README.md",
+                "hint": "see scripts/data/fetch_ieee.py and data/README.md",
             }
 
         if not self.sample:

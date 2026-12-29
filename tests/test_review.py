@@ -6,7 +6,7 @@ feature vector that was actually scored, and (c) accepts exactly one label.
 import time
 import unittest
 
-from backend.review import ReviewQueue
+from backend.core.review.queue import ReviewQueue
 
 
 def row(n=4, base=0.0):

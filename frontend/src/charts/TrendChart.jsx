@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { C } from '../theme';
+import { C } from '../lib/theme';
 
 const W = 860;
 const H = 220;
